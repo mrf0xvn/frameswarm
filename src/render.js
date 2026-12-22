@@ -3,7 +3,7 @@ import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
 import { addAudio, FfmpegSink, hasFfmpeg } from './ffmpeg.js';
 import { Swarm } from './swarm.js';
-import { parseFps } from './fps.js';
+import { countFrames, parseFps } from './fps.js';
 import { encodeAudio, isKnownToFail, probeEncoder, remember } from './helper.js';
 import { Scheduler } from './scheduler.js';
 import { Mp4Sink } from './sink.js';
@@ -24,9 +24,11 @@ import { Mp4Sink } from './sink.js';
  * @property {string} [audio] sound file to add
  * @property {number} [audioBitrate] bits per second, 192000 by default
  * @property {string} [seek] expression for the function that draws a frame; `window.seek` or `window.frame` by default
+ * @property {boolean} [loop] the page has no such function: run its own requestAnimationFrame loop, one turn for every frame
  * @property {string} [canvas] CSS selector; by default the canvas is found
  * @property {string} [encoder] "auto", "browser", "ffmpeg", or the name of an ffmpeg encoder
- * @property {number} [verify] how many frames to decode again and compare with the page, one per browser by default
+ * @property {number} [verify] how many frames to decode again and compare with the page. One per browser by default, but
+ *   none for a loop in a single browser: that is for pages where every frame builds on the one before.
  * @property {number} [timeout] seconds until a silent page is given up on, 120 by default
  * @property {string} [chrome] browser executable
  * @property {string} [angle] ANGLE backend, for example "vulkan" or "swiftshader"
@@ -48,9 +50,10 @@ import { Mp4Sink } from './sink.js';
  * @property {number} workers
  * @property {number} elapsed seconds from the call to the finished file
  * @property {number} startup seconds of that until the first page could draw
- * @property {{ frame: number, psnr: number, shift: number }[]} [verified] frames of the finished file, measured against the
- *   page: luma PSNR in dB, and how far the average Y, U or V is off
+ * @property {Verified[]} [verified] frames of the finished file, compared with the page
  */
+
+/** @typedef {import('./worker.js').Measured & { frame: number, same: boolean }} Verified `same` is false when something else is in the picture */
 
 const LONGEST_RUN_SECONDS = 60;
 const RAW_FRAMES_IN_FLIGHT = 4;
@@ -87,7 +90,7 @@ export async function render(options) {
     qp: 20,
     workers: defaultWorkers(),
     timeout: 120,
-    verify: options.workers ?? defaultWorkers(),
+    verify: options.loop && options.workers === 1 ? 0 : (options.workers ?? defaultWorkers()),
     chromeArgs: [],
     onlog: () => {},
     ...defined(options),
@@ -160,8 +163,8 @@ async function renderVia(way, job) {
   /** @type {Mp4Sink | FfmpegSink | null} */
   let sink = null;
   try {
-    const { seek, canvas, base, duration } = job;
-    const runtime = { fps, gop, qp, codec, seek, canvas, base, duration, raw: way === 'ffmpeg' };
+    const { seek, loop, canvas, base, duration } = job;
+    const runtime = { fps, gop, qp, codec, seek, loop, canvas, base, duration, raw: way === 'ffmpeg' };
     const launches = Array.from({ length: workers }, (_, i) => swarm.launch({ ...runtime, share: i / workers }, i));
     for (const launch of launches) launch.catch(() => {}); // the first failure is reported below, the rest would be echoes
     const probe = way === 'ffmpeg' ? null : swarm.identity.then((identity) => probeEncoder(helper, { codec, fps }, identity));
@@ -174,8 +177,7 @@ async function renderVia(way, job) {
     const startup = since();
 
     const length = duration ?? (info.duration && info.duration - (base * fps.den) / fps.num);
-    if (!length || length <= 0) throw new Error('How long is the video? Set window.duration (seconds) in the page or pass a duration.');
-    const total = Math.ceil((length * fps.num) / fps.den - 1e-6);
+    const total = countFrames(length, fps);
     const seconds = (total * fps.den) / fps.num;
     const { width, height } = info;
     const sound = { name: 'audio', seconds, bitrate: job.audioBitrate };
@@ -213,6 +215,16 @@ async function renderVia(way, job) {
 }
 
 /**
+ * What the worst square of a picture has to reach. Encoders leave errors behind that grow with the quantizer. In a
+ * detailed film they stay 7 dB above this line at any quality, while a small object in the wrong place ends up far below.
+ * @param {number} qp
+ */
+function lowestPsnr(qp) {
+  const step = 2 ** ((qp - 4) / 6); // between two values that H.264 and HEVC can tell apart
+  return 10 * Math.log10(255 ** 2 / (1000 + 0.1 * step ** 2));
+}
+
+/**
  * Without the keys that are there but undefined, which would hide a default.
  * @template {object} T
  * @param {T} values
@@ -236,7 +248,7 @@ async function renderFrames({ swarm, launches, sink, total, squeeze, job }) {
   /** @type {Map<number, import('./worker.js').Worker>} */
   const active = new Map();
   let frames = 0;
-  /** @type {{ frame: number, psnr: number, shift: number }[]} */
+  /** @type {Verified[]} */
   const verified = [];
   const unverified = sampleFrames(total, gop, verify);
 
@@ -265,7 +277,8 @@ async function renderFrames({ swarm, launches, sink, total, squeeze, job }) {
     for (let i; (i = unverified.findIndex((frame) => sink.has(frame))) !== -1; ) {
       const [frame] = unverified.splice(i, 1);
       try {
-        verified.push({ frame, ...(await worker.verify(frame, await sink.excerpt(frame))) });
+        const measured = await worker.verify(frame, await sink.excerpt(frame));
+        verified.push({ frame, ...measured, same: measured.worst.psnr > lowestPsnr(job.qp) });
       } catch (error) {
         swarm.excuse(error);
         return;

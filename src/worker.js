@@ -15,6 +15,13 @@ export class PageError extends Error {}
 export class CrashError extends Error {}
 
 /**
+ * @typedef {object} Measured a frame of the finished file, compared with what the page draws
+ * @property {number} psnr of the luma, in dB
+ * @property {{ psnr: number, x: number, y: number }} worst the same for the worst square of 32 x 32 pixels, and where it is
+ * @property {number} shift how far the average Y, U or V is off, of 255
+ */
+
+/**
  * @typedef {object} PageInfo what a page reports once it can draw
  * @property {number} width
  * @property {number} height
@@ -138,10 +145,21 @@ export class Worker {
   }
 
   /**
+   * Draws a frame and returns the picture as RGBA.
+   * @param {number} frame
+   * @param {{ width: number, height: number, lead: number }} options size of the picture, and how many of the frames before
+   *   it to draw first
+   * @returns {Promise<Buffer>}
+   */
+  glance(frame, { width, height, lead }) {
+    return this.#request('still', { type: 'glance', frame, width, height, lead });
+  }
+
+  /**
    * Decodes the last of `samples` and compares it with a fresh drawing of `frame`.
    * @param {number} frame
    * @param {{ codec: string, description: Buffer, samples: Buffer[] }} video
-   * @returns {Promise<{ psnr: number, shift: number }>} luma PSNR in dB, and how far the average Y, U or V is off
+   * @returns {Promise<Measured>}
    */
   verify(frame, { codec, description, samples }) {
     const chunks = samples.map((sample) => sample.toString('base64'));
@@ -203,7 +221,7 @@ export class Worker {
       case 'limited':
         return this.#answer('limited', message.at);
       case 'verified':
-        return this.#answer('verified', { psnr: message.psnr, shift: message.shift });
+        return this.#answer('verified', { psnr: message.psnr, worst: message.worst, shift: message.shift });
       case 'codec':
         this.stream = { codec: message.codec, record: Buffer.from(message.description, 'base64') };
         return;

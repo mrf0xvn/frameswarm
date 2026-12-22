@@ -15,8 +15,8 @@
 
   window.duration = 8;
 
-  // Everything that looks random is a function of the dot's number, never of Math.random(): frames are drawn out of
-  // order and in several browsers, and each has to see the same dots.
+  // Everything that looks random is a function of the dot's number. Math.random() would work too, but then the dots in
+  // the video would not be where you saw them in your own browser.
   const hash = (n) => {
     const s = Math.sin(n * 127.1) * 43758.5453;
     return s - Math.floor(s);
@@ -49,11 +49,9 @@
     context.fillText(`${seconds.toFixed(2)} s`, width / 2, height / 2 + 26);
   };
 
-  // Not needed for rendering: plays the animation when you open the page yourself.
-  if (!navigator.webdriver && !window.__frameswarm) {
-    requestAnimationFrame(function play(now) {
-      window.seek((now / 1000) % window.duration);
-      requestAnimationFrame(play);
-    });
-  }
+  // Plays the animation when you open the page yourself. frameswarm keeps this loop still and calls seek() instead.
+  requestAnimationFrame(function play(now) {
+    window.seek((now / 1000) % window.duration);
+    requestAnimationFrame(play);
+  });
 </script>

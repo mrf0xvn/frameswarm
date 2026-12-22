@@ -1,18 +1,20 @@
 import { readFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { parseArgs } from 'node:util';
-import { doctor, render, stills } from './index.js';
+import { check, doctor, render, stills } from './index.js';
 
 const HELP = `Renders a canvas or WebGL page to an MP4, on every GPU cycle you have.
 
   frameswarm <page> [-o video.mp4] [options]
   frameswarm stills <page> --at 0.5,3,12.25 [-o folder] [options]
+  frameswarm check <page> [--frames 100] [options]
   frameswarm doctor
 
 <page> is an HTML file ("scene.html?w=1080&h=1920" works) or a URL. It has to define
   window.seek = (seconds, frame) => { draw exactly that moment on a canvas }
   window.duration = 12        in seconds, or pass --duration
   window.ready = promise      optional, for pages that load things
+or to animate itself, see --loop.
 
 Video
   -o, --out <file>          default: the name of the page with .mp4
@@ -33,8 +35,13 @@ Stills
       --every <seconds>     or one picture every so often, up to --duration
       --format <name>       png (default), jpg or webp
 
+Check
+      --frames <n>          how many frames to draw twice, in order and out of order; 100 by default
+
 Page
       --seek <expression>   the function that draws a frame, if it is not window.seek
+      --loop                there is no such function: the page animates itself with requestAnimationFrame.
+                            If it counts frames instead of going by the time, add --workers 1.
       --canvas <selector>   the canvas, if there are several
       --root <folder>       folder to serve, if the page loads files from outside its own
 
@@ -56,12 +63,10 @@ const text = /** @type {const} */ ({ type: 'string' });
 const flag = /** @type {const} */ ({ type: 'boolean' });
 const OPTIONS = {
   out: { ...text, short: 'o' }, fps: text, duration: text, from: text, size: text, qp: text, codec: text, gop: text, audio: text,
-  'audio-bitrate': text, verify: text, at: text, every: text, format: text, seek: text, canvas: text, root: text, workers: text,
+  'audio-bitrate': text, verify: text, at: text, every: text, format: text, frames: text, seek: text, loop: flag, canvas: text, root: text, workers: text,
   encoder: text, chrome: text, angle: text, 'chrome-arg': { ...text, multiple: true }, timeout: text, json: flag, verbose: { ...flag, short: 'v' }, version: flag, help: { ...flag, short: 'h' },
 }; // prettier-ignore
 
-/** Below this, a decoded frame does not show the same picture as the page. A real frame at QP 20 to 30 measures 35 to 50. */
-const SAME_PICTURE_DB = 28;
 /** Rounding can move the average of a plain picture by one step of 255. Mixed up colour ranges move it by five and more. */
 const SAME_COLOUR_STEPS = 2;
 
@@ -83,16 +88,16 @@ async function run(args) {
     process.stdout.write(`${JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version}\n`);
     return 0;
   }
-  const command = ['stills', 'doctor', 'render'].includes(positionals[0]) ? positionals.shift() : 'render';
+  const command = ['stills', 'check', 'doctor', 'render'].includes(positionals[0]) ? positionals.shift() : 'render';
   if (values.help || (command !== 'doctor' && positionals.length === 0)) {
     process.stdout.write(HELP);
     return values.help ? 0 : 1;
   }
   if (positionals.length > 1) throw new Error(`Unexpected argument: ${positionals[1]}`);
 
-  const { seek, canvas, root, chrome, angle } = values;
+  const { seek, loop, canvas, root, chrome, angle } = values;
   const shared = {
-    page: positionals[0], seek, canvas, root, chrome, angle, chromeArgs: /** @type {string[] | undefined} */ (values['chrome-arg']),
+    page: positionals[0], seek, loop, canvas, root, chrome, angle, chromeArgs: /** @type {string[] | undefined} */ (values['chrome-arg']),
     size: values.size === undefined ? undefined : parseSize(values.size),
     workers: number(values, 'workers', 1, 32),
     timeout: number(values, 'timeout', 1),
@@ -117,6 +122,13 @@ async function run(args) {
     return 0;
   }
 
+  if (command === 'check') {
+    const result = await check({ ...shared, duration, fps: values.fps, frames: number(values, 'frames', 1) });
+    if (values.json) print(result);
+    else process.stdout.write(`${findings(result)}\n`);
+    return result.different.length ? 1 : 0;
+  }
+
   const name = basename(shared.page.replace(/[?#].*$/s, '')) || 'video';
   const result = await render({
     ...shared,
@@ -136,10 +148,10 @@ async function run(args) {
   if (values.json) print(result);
   else process.stderr.write(`\r${summary(result)}\x1b[K\n`);
   const { verified = [] } = result;
-  const wrong = verified.filter(({ psnr }) => psnr < SAME_PICTURE_DB);
+  const wrong = verified.filter(({ same }) => !same);
   if (wrong.length) {
-    const list = wrong.map(({ frame, psnr }) => `${frame} (${psnr.toFixed(1)} dB)`).join(', ');
-    throw new Error(`These frames do not show what the page draws: ${list}. Does the page use Math.random(), the clock or the previous frame?`);
+    const list = wrong.map(({ frame, worst }) => `${frame} (around x ${worst.x}, y ${worst.y})`).join(', ');
+    throw new Error(`These frames do not show what the page draws: ${list}. Is something left over from another frame? "frameswarm check" finds out. If every frame builds on the one before, use --workers 1 --verify 0.`);
   }
   const tinted = verified.filter(({ shift }) => shift > SAME_COLOUR_STEPS);
   if (tinted.length) {
@@ -149,12 +161,24 @@ async function run(args) {
   return 0;
 }
 
+const MAX_FINDINGS = 20;
+
+/** @param {Awaited<ReturnType<typeof check>>} result */
+function findings({ frames, different }) {
+  if (!different.length) return `${frames} frames look the same in two browsers, drawn in order and out of order.`;
+  const lines = different.slice(0, MAX_FINDINGS).map(({ frame, seconds, difference, box: { left, top, right, bottom } }) => {
+    return `  frame ${frame} (${seconds.toFixed(2)} s): up to ${difference} of 255, x ${left} to ${right}, y ${top} to ${bottom}`;
+  });
+  if (different.length > lines.length) lines.push(`  and ${different.length - lines.length} more`);
+  return [`${different.length} of ${frames} frames depend on the browser, or on what was drawn before them:`, ...lines].join('\n');
+}
+
 /** @param {import('./render.js').RenderResult} result */
 function summary({ out, frames, width, height, fps, duration, bytes, elapsed, startup, workers, encoder, verified }) {
   const lines = [
     `${out}`,
     `${frames} frames, ${width}x${height} at ${round(fps)} fps, ${(bytes / 1e6).toFixed(1)} MB, ${((bytes * 8) / duration / 1e6).toFixed(1)} Mbit/s`,
-    `${elapsed.toFixed(1)} s with ${workers} browsers (${startup.toFixed(1)} s to start), ${Math.round(frames / elapsed)} fps, ${round(duration / elapsed)}x real time, ${encoder}`,
+    `${elapsed.toFixed(1)} s with ${workers} ${workers === 1 ? 'browser' : 'browsers'} (${startup.toFixed(1)} s to start), ${Math.round(frames / elapsed)} fps, ${round(duration / elapsed)}x real time, ${encoder}`,
   ];
   if (verified?.length) {
     const lowest = verified.reduce((a, b) => (b.psnr < a.psnr ? b : a));

@@ -39,6 +39,8 @@ export class Swarm {
     this.server = server;
     this.url = url;
     this.chrome = options.chrome ?? findChrome();
+    /** What the calendar says to every page. */
+    this.epoch = Date.now();
     /** What the browsers run on, known once the first one is up. @type {Promise<string>} */
     this.identity = new Promise((resolve) => (this.#meet = (chrome) => void chrome.identity().then(resolve, () => {})));
   }
@@ -71,7 +73,7 @@ export class Swarm {
       const id = this.#nextId++;
       const { size: viewport, timeout, angle, chromeArgs, log } = this.options;
       const { url, chrome } = this;
-      const worker = new Worker(id, { url, socketUrl: this.server.socketUrl, viewport, timeout, page, chrome, slot, angle, chromeArgs });
+      const worker = new Worker(id, { url, socketUrl: this.server.socketUrl, viewport, timeout, page: { ...page, epoch: this.epoch }, chrome, slot, angle, chromeArgs });
       if (id === 0) worker.onlog = log; // they all run the same page and would say the same things
       worker.onbrowser = this.#meet;
       this.#workers.set(id, worker);

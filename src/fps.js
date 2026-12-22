@@ -25,3 +25,13 @@ function reduce(num, den) {
   while (b) [a, b] = [b, a % b];
   return { num: num / a, den: den / a };
 }
+
+/**
+ * How many frames a video of this length has. A last, incomplete frame counts, unless it is only there by rounding.
+ * @param {number | null | undefined} seconds
+ * @param {Fps} fps
+ */
+export function countFrames(seconds, { num, den }) {
+  if (!seconds || seconds <= 0) throw new Error('How long is the video? Set window.duration (seconds) in the page or pass a duration.');
+  return Math.ceil((seconds * num) / den - 1e-6);
+}

@@ -59,6 +59,52 @@
     };
   }
 
+  if (via === 'random') {
+    // Stars that are placed while the page loads and twinkle differently in every frame.
+    const stars = Array.from({ length: 200 }, () => [Math.random() * 320, Math.random() * 240]);
+    draw = () => {
+      context.clearRect(0, 0, 320, 240);
+      for (const [x, y] of stars) {
+        context.fillStyle = `rgb(${255 * Math.random()} 255 255)`;
+        context.fillRect(x, y, 4, 4);
+      }
+    };
+  }
+
+  // Pages that go by the clock instead of the arguments of seek(). The number of the frame has to come out all the same.
+  const opened = { performance: performance.now(), date: Date.now(), calendar: new Date().getTime() };
+  const count = (milliseconds) => Math.round((milliseconds * 30) / 1000);
+  let started;
+  const clocks = {
+    performance: () => count(performance.now() - opened.performance),
+    date: () => count(Date.now() - opened.date),
+    calendar: () => count(new Date() - opened.calendar),
+    // Starts with the first frame that is drawn, as THREE.Clock does.
+    stopwatch: () => count(performance.now() - (started ??= performance.now())),
+    // Waits for time to pass. With a clock that stands still this would take forever.
+    patient: () => {
+      const start = performance.now();
+      while (performance.now() - start < 2);
+      return count(start);
+    },
+  };
+  if (via in clocks) {
+    const steady = draw;
+    draw = () => steady(performance.now() / 1000, clocks[via]());
+  }
+
+  if (via === 'leaky') {
+    // Frames 60 to 69 move the square, and none of the others puts it back.
+    const steady = draw;
+    let x = 0;
+    draw = (seconds, frame) => {
+      steady(seconds, frame);
+      if (frame >= 60 && frame < 70) x = 160;
+      context.fillStyle = '#ff0';
+      context.fillRect(x, 200, 40, 40);
+    };
+  }
+
   const later = (work) => new Promise((resolve) => setTimeout(() => resolve(work()), 1));
   if (query.has('throws')) {
     draw = (_, frame) => {
@@ -69,7 +115,31 @@
   if (via === 'returned') window.frame = (seconds) => (draw(seconds, Math.round(seconds * 30)), canvas.toDataURL('image/png'));
   else if (via === 'async') window.seek = (seconds, frame) => later(() => draw(seconds, frame));
   else if (via === 'expression') window.film = { show: draw };
-  else if (via !== 'nothing') window.seek = draw;
+  else if (via === 'deferred') {
+    // seek() only sets the time. The page draws in a loop of its own, and seek() waits for that.
+    let moment = [0, 0];
+    requestAnimationFrame(function animate() {
+      draw(...moment);
+      requestAnimationFrame(animate);
+    });
+    window.seek = (...now) => {
+      moment = now;
+      return new Promise((resolve) => requestAnimationFrame(resolve));
+    };
+  } else if (via === 'loop') {
+    // No function to call at all: the page animates itself.
+    requestAnimationFrame(function animate(milliseconds) {
+      requestAnimationFrame(animate);
+      draw(milliseconds / 1000, count(milliseconds));
+    });
+  } else if (via === 'steps') {
+    // Every frame builds on the one before.
+    let step = 0;
+    requestAnimationFrame(function animate() {
+      requestAnimationFrame(animate);
+      draw(0, step++);
+    });
+  } else if (via !== 'nothing') window.seek = draw;
   if (query.has('slow')) {
     // The real function arrives together with the promise.
     const real = window.seek;

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { findChrome } from '../src/chrome.js';
-import { render, stills } from '../src/index.js';
+import { check as compare, render, stills } from '../src/index.js';
 
 // These tests start real browsers. On a machine without a GPU, set ANGLE=swiftshader.
 const page = (query = '') => `${fileURLToPath(new URL('./pages/counter.html', import.meta.url))}?${query}`;
@@ -91,7 +91,7 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     check(0, 900);
     if (!result.verified.length) return; // encoded by ffmpeg
     assert.equal(result.verified.length, 12);
-    for (const { frame, psnr, shift } of result.verified) assert.ok(psnr > 35 && shift < 1.5, `frame ${frame}: ${psnr} dB, shift ${shift}`);
+    for (const { frame, psnr, same, shift } of result.verified) assert.ok(same && psnr > 35 && shift < 1.5, `frame ${frame}: ${psnr} dB, shift ${shift}`);
   });
 
   test('a piece from the middle, at a broken frame rate', async () => {
@@ -109,12 +109,46 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     assert.ok(log.some((line) => /^warning: WebGL context lost/.test(line)), log.join('\n'));
   });
 
-  for (const via of ['returned', 'offscreen', 'webgl', 'async&slow']) {
+  for (const via of ['returned', 'offscreen', 'webgl', 'async&slow', 'deferred']) {
     test(`a page that draws via ${via}`, async () => {
       await render({ page: page(`via=${via}&duration=2`), out, size, angle, workers: 1, ...quiet });
       check(0, 60);
     });
   }
+
+  for (const via of ['performance', 'date', 'calendar', 'stopwatch', 'patient']) {
+    test(`a page that goes by the clock (${via})`, async () => {
+      await render({ page: page(`via=${via}&duration=4`), out, size, angle, workers: 3, gop: 20, ...quiet });
+      check(0, 120);
+    });
+  }
+
+  test('a page with nothing but an animation loop', async () => {
+    await render({ page: page('via=loop&duration=4'), out, size, angle, workers: 3, gop: 20, loop: true, ...quiet });
+    check(0, 120);
+  });
+
+  test('a page where every frame builds on the one before', async () => {
+    const options = { page: page('via=steps&duration=3'), out, size, angle, loop: true, ...quiet };
+    await render({ ...options, workers: 1 });
+    if (hasFfmpeg) {
+      const shown = numbers(out);
+      assert.deepEqual(shown, upTo(90, shown[0]), 'one step for every frame');
+    }
+    const { verified } = await render({ ...options, workers: 3, gop: 10, verify: 5 });
+    if (verified.length) assert.ok(verified.some(({ same }) => !same), 'several browsers cannot do this, and it is noticed');
+  });
+
+  test('check finds frames that depend on the ones before', async () => {
+    const options = { size, angle, frames: 40, ...quiet };
+    assert.deepEqual(await compare({ page: page('via=performance&duration=4'), ...options }), { frames: 40, different: [] });
+    const { different } = await compare({ page: page('via=leaky&duration=4'), ...options });
+    assert.ok(different.length > 5, `${different.length} found`);
+    for (const { frame, seconds, difference, box } of different) {
+      assert.equal(seconds, frame / 30);
+      assert.ok(difference > 50 && box.top === 200 && box.bottom === 240, JSON.stringify({ frame, difference, box }));
+    }
+  });
 
   test('a seek function with another name', async () => {
     await render({ page: page('via=expression&duration=1'), out, size, angle, workers: 1, seek: 'window.film.show', canvas: 'canvas', ...quiet });
@@ -167,5 +201,17 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     const files = await stills({ page: page(), times: [0.5, 1, 2.25], out: join(folder, 'stills'), size, angle, ...quiet });
     assert.equal(files.length, 3);
     for (const file of files) assert.equal((await readFile(file)).toString('latin1', 1, 4), 'PNG');
+  });
+
+  test('random numbers are the same in every browser, and whichever frame came before', async () => {
+    const moments = upTo(8).map((n) => n / 4);
+    const pictures = async (name, workers, order) => {
+      const files = await stills({ page: page('via=random'), times: order, out: join(folder, name), workers, size, angle, ...quiet });
+      return Promise.all(files.sort().map(async (file) => (await readFile(file)).toString('base64')));
+    };
+    const forwards = await pictures('forwards', 1, moments);
+    const backwards = await pictures('backwards', 2, moments.toReversed());
+    assert.equal(new Set(forwards).size, 8, 'every frame has numbers of its own');
+    assert.ok(forwards.every((picture, i) => picture === backwards[i]));
   });
 });

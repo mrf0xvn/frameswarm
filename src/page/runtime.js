@@ -21,6 +21,9 @@
   const ENCODER_SILENCE_MS = 500;
   const FLUSH_TIMEOUT_MS = 5000;
   const MAX_UNSENT_BYTES = 64 << 20;
+  // A finished frame is compared with the page in squares of this size, or a small object in the wrong place would not
+  // show in the average of the whole picture.
+  const BLOCK = 32;
 
   /** @type {WebSocket} */
   let socket;
@@ -54,6 +57,84 @@
     return context;
   };
 
+  // ---------- time and chance ----------
+
+  // Several browsers draw one video, each of them faster than it plays, so the clock of the machine means nothing to the
+  // page. It gets one of its own, which stands at zero while the page loads and then always at the frame being drawn.
+  // Only timers stay real, because pages wait for things with them.
+  const machine = {
+    now: performance.now.bind(performance),
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+  };
+  /** Milliseconds since the start of the video. */
+  let time = 0;
+  /** The date at the start of the video, the same in every browser. */
+  let epoch = 0;
+
+  /** Every look at the clock takes a microsecond, so that a loop that waits for time to pass comes to an end. */
+  function now() {
+    const value = time;
+    time += 0.001;
+    return value;
+  }
+  Performance.prototype.now = now;
+  Object.defineProperty(Performance.prototype, 'timeOrigin', { get: () => epoch });
+  Object.defineProperty(AnimationTimeline.prototype, 'currentTime', { get: () => time });
+  Date.now = () => Math.floor(epoch + now());
+  window.Date = new Proxy(Date, {
+    construct: (target, args, newTarget) => Reflect.construct(target, args.length ? args : [target.now()], newTarget),
+    apply: (target) => new target(target.now()).toString(),
+  });
+  Date.prototype.constructor = Date;
+
+  /** What the page wants to do in its next animation frame, by handle. */
+  const callbacks = new Map();
+  let handle = 0;
+  let loading = true;
+  /** Between two frames the page has nothing to animate. Its loop, if it has one for people to watch, would only be in the way. */
+  let resting = false;
+  let waking = false;
+  window.requestAnimationFrame = (callback) => {
+    callbacks.set(++handle, callback);
+    wakeLoop();
+    return handle;
+  };
+  window.cancelAnimationFrame = (which) => void callbacks.delete(which);
+  function wakeLoop() {
+    if (resting || waking) return;
+    waking = true;
+    const wake = () => {
+      waking = false;
+      if (!resting) animate();
+    };
+    if (loading) machine.requestAnimationFrame(wake);
+    else nextTask().then(wake); // no need to keep pace with the screen any more
+  }
+
+  /** One turn of the page's animation loop. */
+  function animate() {
+    const start = time;
+    for (const [which, callback] of [...callbacks]) if (callbacks.delete(which)) callback(start);
+  }
+
+  /** With --loop this takes the place of the seek function. */
+  function turnLoop() {
+    if (!callbacks.size) throw new Error('The animation loop of the page has ended');
+    animate();
+  }
+
+  // The same goes for random numbers, or the stars of a page would jump wherever another browser takes over. There is one
+  // sequence for the loading of the page and one for each frame. (The generator is mulberry32.)
+  let random = 0x2f6e2b1;
+  Math.random = () => {
+    random = (random + 0x6d2b79f5) | 0;
+    let bits = Math.imul(random ^ (random >>> 15), random | 1);
+    bits ^= bits + Math.imul(bits ^ (bits >>> 7), bits | 61);
+    return ((bits ^ (bits >>> 14)) >>> 0) / 2 ** 32;
+  };
+
+  // ---------- finding the way around the page ----------
+
   /** Resolves in a new task without the 4 ms clamp of setTimeout, so that encoder and socket events get their turn. */
   const nextTask = (() => {
     const { port1, port2 } = new MessageChannel();
@@ -84,6 +165,7 @@
 
   /** `--seek` is an expression such as `window.film.drawAt`. It may not exist until the page has loaded. */
   function findSeek() {
+    if (config.loop) return document.readyState === 'complete' && callbacks.size ? turnLoop : null;
     if (config.seek) {
       try {
         const found = (0, eval)(config.seek);
@@ -116,7 +198,7 @@
   /** The page is ready once `window.ready`, if it has one, is truthy or resolved, and there is a seek function. */
   async function waitUntilReady() {
     const late = (what) => new Error(`The page was not ready after ${config.loadTimeout / 1000} s: ${what}`);
-    const deadline = performance.now() + config.loadTimeout;
+    const deadline = machine.now() + config.loadTimeout;
     for (;;) {
       const { ready } = window;
       if (typeof ready?.then === 'function') {
@@ -126,24 +208,35 @@
       seek = findSeek(); // only now: the page may have put the real one in place while it was getting ready
       const pending = ready !== undefined && !ready;
       if (seek && !pending) return;
-      if (performance.now() > deadline) {
+      if (machine.now() > deadline) {
         if (seek) throw late('window.ready is still false');
-        throw late(config.seek ? `${config.seek} is not a function` : 'no seek function. Define window.seek = (seconds) => { draw } or pass --seek.');
+        if (config.loop) throw late('it does not call requestAnimationFrame()');
+        throw late(config.seek ? `${config.seek} is not a function` : 'no seek function. Define window.seek = (seconds) => { draw }, or pass --seek or --loop.');
       }
       await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
     }
   }
 
-  async function draw(index) {
-    seeking = true;
+  /** Draws a frame. `clock` is the time on the page's clock in milliseconds, if it is not that of the frame. */
+  async function draw(index, clock) {
+    const frame = config.base + index;
+    const seconds = (frame * config.fps.den) / config.fps.num;
+    time = clock ?? seconds * 1000;
+    random = Math.imul(Math.round(frame) + 1, 0x9e3779b1); // far away from the sequences of the frames around it
+    loading = false;
+    seeking = resting = true;
     try {
-      const frame = config.base + index;
-      const result = seek((frame * config.fps.den) / config.fps.num, frame);
-      if (result && typeof result.then === 'function') await result;
+      const result = seek(seconds, frame);
+      if (typeof result?.then === 'function') {
+        resting = false; // it may be waiting for an animation frame
+        if (callbacks.size) wakeLoop();
+        await result;
+      }
     } catch (error) {
       throw new Error(`Frame ${index}: ${error?.stack || error}`);
     } finally {
       seeking = false;
+      resting = true;
     }
   }
 
@@ -430,6 +523,23 @@
     socket.send(bytes);
   }
 
+  /** Draws a frame, after `lead` frames that come before it in the video, and sends a small copy of the picture. */
+  async function glance({ frame, lead, width, height }) {
+    for (let i = Math.min(lead, frame); i >= 0; i--) await draw(frame - i);
+    canvas = findCanvas();
+    const bytes = packet(STILL, 0, 0, width * height * 4);
+    bytes.set(readPixels(width, height), HEADER);
+    socket.send(bytes);
+  }
+
+  /** The canvas as RGBA, on black where it is see-through. */
+  function readPixels(width, height) {
+    const context = new OffscreenCanvas(width, height).getContext('2d', { alpha: false, willReadFrequently: true });
+    context.imageSmoothingQuality = 'medium'; // a smaller picture is an average of all pixels, not every fourth one
+    context.drawImage(canvas, 0, 0, width, height);
+    return context.getImageData(0, 0, width, height).data;
+  }
+
   /**
    * Decodes part of a group of the finished video and measures its last frame against a fresh drawing of that frame.
    * Compares in YUV, where averages are not bent by colours that do not fit into RGB.
@@ -456,11 +566,10 @@
     await draw(frame);
     canvas = findCanvas();
     const { width, height } = canvas;
-    const context = new OffscreenCanvas(width, height).getContext('2d', { alpha: false, willReadFrequently: true });
-    context.drawImage(canvas, 0, 0);
-    const { data } = context.getImageData(0, 0, width, height);
+    const data = readPixels(width, height);
     const sums = [0, 0, 0];
-    let squares = 0;
+    const across = Math.ceil(width / BLOCK);
+    const blocks = new Float64Array(across * Math.ceil(height / BLOCK)); // sums of squared errors
     for (let y = 0, i = 0; y < height; y++) {
       let at = planes[0].offset + y * planes[0].stride;
       for (let x = 0; x < width; x++, i += 4, at++) {
@@ -468,7 +577,7 @@
         sums[0] += want[0];
         sums[1] += want[1];
         sums[2] += want[2];
-        squares += (bytes[at] - want[0]) ** 2;
+        blocks[Math.floor(y / BLOCK) * across + Math.floor(x / BLOCK)] += (bytes[at] - want[0]) ** 2;
       }
     }
     const count = width * height;
@@ -478,8 +587,14 @@
       for (let y = 0; y < rows; y++) for (let x = 0, at = offset + y * stride; x < columns; x++, at += step) sum += bytes[at];
       return sum / (columns * rows);
     });
-    const psnr = Math.min(99, 10 * Math.log10((255 * 255 * count) / Math.max(squares, 1e-9)));
-    tell({ type: 'verified', psnr, shift: Math.max(...averages.map((average, k) => Math.abs(average - sums[k] / count))) });
+    const decibels = (squares, pixels) => Math.min(99, 10 * Math.log10((255 * 255 * pixels) / Math.max(squares, 1e-9)));
+    const worst = blocks.indexOf(blocks.reduce((a, b) => Math.max(a, b)));
+    tell({
+      type: 'verified',
+      psnr: decibels(blocks.reduce((a, b) => a + b), count),
+      worst: { psnr: decibels(blocks[worst], BLOCK * BLOCK), x: (worst % across) * BLOCK, y: Math.floor(worst / across) * BLOCK },
+      shift: Math.max(...averages.map((average, k) => Math.abs(average - sums[k] / count))),
+    });
   }
 
   /** BT.709, limited range, 8 bits, not rounded. */
@@ -591,6 +706,8 @@
         return undefined;
       case 'still':
         return attempt(() => still(message));
+      case 'glance':
+        return attempt(() => glance(message));
       case 'verify':
         return attempt(() => verify(message));
     }
@@ -598,6 +715,7 @@
 
   async function start(options) {
     config = options;
+    epoch = config.epoch;
     socket = new WebSocket(config.socket);
     socket.binaryType = 'arraybuffer';
     await new Promise((resolve, reject) => {
@@ -608,10 +726,12 @@
     if (!config.raw) warmUp();
     await waitUntilReady();
     // The first drawing finds the canvas. Draw where this worker is going to start, so that nothing is compiled for nothing.
+    // But let the clock say zero: a page may start its own clock with the first frame, and has to do so at the same time
+    // in every browser.
     const duration = pageDuration();
     const seconds = config.duration ?? duration;
     const frames = seconds ? Math.max(0, (seconds * config.fps.num) / config.fps.den - (config.duration ? 0 : config.base)) : 0;
-    await draw(Math.floor((config.share * frames) / config.gop) * config.gop);
+    await draw(Math.floor((config.share * frames) / config.gop) * config.gop, 0);
     canvas = findCanvas();
     if (canvas.width % 2 || canvas.height % 2) throw new Error(`The canvas is ${canvas.width}x${canvas.height}. Video needs an even width and height.`);
     if (!config.raw && (canvas.width !== innerWidth || canvas.height !== innerHeight || encoder.state !== 'configured')) {

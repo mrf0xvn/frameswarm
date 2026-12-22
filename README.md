@@ -18,7 +18,7 @@ The test is a finished film made with three.js: 135 seconds, 4042 frames of 1080
 | --- | ---: | ---: |
 | screenshot loop, one page | 272 s | 15 |
 | [seek2mp4](https://github.com/TongDucThanhNam/seek2mp4) 0.2.9, 10 workers | 39.5 s | 102 |
-| frameswarm, 6 browsers | 14.2 s | 285 |
+| frameswarm, 6 browsers | 13.0 s | 310 |
 
 Median of three runs after a warm-up run; the screenshot loop ran once. RTX 3070, Xeon E5-2696 v4, Windows 10, Chrome 159, driver 621.47. frameswarm and seek2mp4 both made H.264 at quantizer 20 and added the soundtrack.
 
@@ -39,11 +39,27 @@ The screenshot loop is how this film used to be made: `canvas.toDataURL()` for e
 
 [examples/canvas-2d.html](examples/canvas-2d.html) and [examples/three.html](examples/three.html) are complete pages. Three rules come with being drawn by several browsers at once:
 
-1. **The same moment always looks the same.** Frames are drawn out of order and in different browsers. Do not use `Math.random()`, the clock, or anything left over from the previous frame. For randomness, hash the number of the particle.
+1. **The same moment always looks the same.** Frames are drawn out of order and in different browsers, so nothing may be left over from the frame before. `frameswarm check scene.html` finds out.
 2. **Everything is on one canvas.** HTML on top of the canvas is not in the video. If you draw text on a second canvas, copy both into one.
 3. **The frame is finished when `seek` is.** If drawing takes a while (`await device.queue.onSubmittedWorkDone()`, loading a picture), return a promise.
 
 If your function has another name, pass it: `--seek "window.film.drawAt"`. If a page has several canvases, choose one with `--canvas "#stage"`.
+
+### Time and chance
+
+The page has a clock of its own and does not see the one of the machine. `performance.now()`, `new Date()` and the time that `requestAnimationFrame` passes on stand at the frame being drawn. A page that goes by them, or by `THREE.Clock`, comes out right however many browsers draw it and however long a frame takes. `Math.random()` gives every browser the same numbers while the page loads, and each frame has numbers of its own.
+
+Two things keep running in real time: timers, because pages wait for things with `setTimeout`, and web workers.
+
+### Pages without a `seek` function
+
+If your page animates itself with `requestAnimationFrame`, or with `setAnimationLoop` in three.js, you can render it as it is:
+
+```sh
+frameswarm demo.html --loop --duration 10
+```
+
+This works for loops that go by the time. A loop that counts frames (`rotation += 0.01`) or simulates physics builds every frame on the one before. Add `--workers 1` for those: one browser then draws everything in order.
 
 ## Commands
 
@@ -53,6 +69,7 @@ frameswarm "scene.html?w=1080&h=1920" --size 1080x1920  # query strings reach th
 frameswarm scene.html --from 40 --duration 5            # a quick look at one passage
 frameswarm scene.html --audio music.wav --fps 60 --qp 18
 frameswarm stills scene.html --at 0.5,3,12.25 -o shots  # PNG files of single moments
+frameswarm check scene.html                             # finds frames that depend on other frames
 frameswarm doctor                                       # what this machine can do
 ```
 
@@ -63,6 +80,7 @@ frameswarm doctor                                       # what this machine can 
 | `--codec` | `h264` (default) or `hevc` |
 | `--audio` | adds a soundtrack, in step with the picture to the sample |
 | `--size` | size of the browser window; the video has the size of the canvas |
+| `--loop` | the page has no `seek` function and animates itself |
 | `--workers` | browsers side by side, up to 6 by default. More memory, more speed, until the GPU is full |
 | `--verify` | how many frames of the finished file to compare with the page |
 | `--encoder` | `auto`, `browser`, `ffmpeg`, or an ffmpeg encoder such as `libx264` |
@@ -97,7 +115,9 @@ flowchart LR
 
 ## Is the picture right?
 
-Every render checks itself. When a worker has nothing left to draw, it decodes a frame of the finished file and compares it with what the page draws at that moment. This is one frame per browser by default, and `--verify 100` checks more. If a page breaks the first rule above, this is where it usually shows: the command fails and names the frames.
+Every render checks itself. When a worker has nothing left to draw, it decodes a frame of the finished file and compares it, square by square, with what the page draws at that moment. This is one frame per browser by default, and `--verify 100` checks more. If something else is in the picture, the command fails and names the frame and the place.
+
+A handful of frames cannot tell whether the page keeps the first rule. That is what `frameswarm check scene.html` is for. It draws 100 moments twice, once right after the frame before them, as in a video, and once out of order in another browser. Then it lists where the two pictures differ. In the film above it found a wheel that kept its angle from an earlier shot. Nobody had noticed.
 
 I also measured the film against a lossless render, every tenth frame:
 
@@ -126,9 +146,9 @@ Inside a container Chrome's sandbox usually cannot start. Either allow it (`--se
 
 ## Other tools
 
-frameswarm does one thing: pages that draw on a canvas and can jump to any moment. If yours is something else, use something else.
+frameswarm does one thing: pages that draw on a canvas. If yours is something else, use something else.
 
-- [seek2mp4](https://github.com/TongDucThanhNam/seek2mp4) renders ordinary web pages too: CSS animations, GSAP, videos, pages without a `seek` function. It has motion blur.
+- [seek2mp4](https://github.com/TongDucThanhNam/seek2mp4) renders ordinary web pages too: HTML, CSS animations, videos. It has motion blur.
 - [Strobe](https://github.com/hridaya423/strobe) renders existing Remotion and HyperFrames projects.
 - [Remotion](https://www.remotion.dev) and [HyperFrames](https://github.com/heygen-com/hyperframes) are complete frameworks for building videos from HTML and React, with editors and libraries.
 
