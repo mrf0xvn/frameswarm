@@ -73,6 +73,7 @@ export class Swarm {
    */
   async launch(page, slot) {
     for (;;) {
+      if (this.#closed) throw new Error('The render has ended');
       const id = this.#nextId++;
       const { size: viewport, timeout, angle, chromeArgs } = this.options;
       const { url, chrome } = this;

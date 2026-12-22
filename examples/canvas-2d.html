@@ -49,9 +49,11 @@
     context.fillText(`${seconds.toFixed(2)} s`, width / 2, height / 2 + 26);
   };
 
-  // Plays the animation when you open the page yourself. frameswarm keeps this loop still and calls seek() instead.
-  requestAnimationFrame(function play(now) {
-    window.seek((now / 1000) % window.duration);
-    requestAnimationFrame(play);
-  });
+  // Plays the animation when you open the page yourself. frameswarm calls seek() instead.
+  if (!window.__frameswarm) {
+    requestAnimationFrame(function play(now) {
+      window.seek((now / 1000) % window.duration);
+      requestAnimationFrame(play);
+    });
+  }
 </script>

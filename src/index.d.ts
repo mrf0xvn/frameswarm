@@ -1,6 +1,6 @@
 /** What all commands that open a page have in common. */
 export interface PageOptions {
-  /** An HTML file, with a query string if you like, or an http(s) URL. */
+  /** An HTML file, with a query string if you like, a folder with an `index.html`, or an http(s) URL. */
   page: string;
   /** Size of the browser window, 1920 x 1080 by default. The picture has the size of the canvas. */
   size?: { width: number; height: number };

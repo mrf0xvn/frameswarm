@@ -120,7 +120,10 @@ export class Chrome {
     const cdp = new Cdp(/** @type {any} */ (out), /** @type {any} */ (input));
     const chrome = new Chrome(child, cdp);
     const gone = new Promise((resolve) => {
-      child.once('error', resolve);
+      child.once('error', (error) => {
+        const missing = /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT';
+        resolve(missing ? new SetupError(`No browser called ${executable} in the PATH`) : error);
+      });
       child.once('exit', (code) => {
         const reason = code === PROFILE_IN_USE ? 'The browser profile is still in use' : `Chrome exited with code ${code} while starting`;
         resolve(new Error([reason, stderr.trim()].filter(Boolean).join('\n')));

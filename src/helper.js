@@ -9,19 +9,23 @@ const AUDIO = await readFile(new URL('./page/audio.js', import.meta.url), 'utf8'
 /**
  * Runs `work` in an empty page of a browser of its own, so that it takes no time from the browsers that draw.
  * @template T
- * @param {{ url: string, chrome: string, angle?: string, args?: string[] }} options `url` has to be an empty page
+ * @param {{ url: string, chrome: string, angle?: string, args?: string[], signal?: AbortSignal }} options `url` has to be an empty page
  * @param {(page: import('./chrome.js').Page, chrome: Chrome) => Promise<T>} work
  * @returns {Promise<T>}
  */
-export async function inEmptyPage({ url, chrome: executable, angle, args }, work) {
+export async function inEmptyPage({ url, chrome: executable, angle, args, signal }, work) {
   const profile = await acquireProfile('helper');
   try {
     const chrome = await Chrome.launch({ executable, profile: profile.dir, angle, args });
+    const stop = () => void chrome.close();
+    signal?.addEventListener('abort', stop, { once: true });
     try {
+      signal?.throwIfAborted();
       const page = await chrome.firstPage({ width: 100, height: 100 });
       await page.send('Page.navigate', { url });
       return await work(page, chrome);
     } finally {
+      signal?.removeEventListener('abort', stop);
       await chrome.close();
     }
   } finally {

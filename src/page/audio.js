@@ -16,7 +16,8 @@ async function encodeAudio({ url, from, seconds, bitrate }) {
   const sound = decoded.numberOfChannels > 2 ? await mixDown(decoded) : decoded;
   const channels = Math.min(2, sound.numberOfChannels);
   const start = Math.round(from * RATE);
-  const length = Math.max(0, Math.min(sound.length - start, Math.ceil(seconds * RATE)));
+  const available = Math.min(sound.length - start, Math.ceil(seconds * RATE));
+  const length = Math.max(available, PACKET); // if the sound ends before the video starts, a moment of silence
   const config = { codec: 'mp4a.40.2', sampleRate: RATE, numberOfChannels: channels, bitrate, aac: { format: 'aac' } };
   const support = await AudioEncoder.isConfigSupported(config).catch(() => ({ supported: false }));
   if (!support.supported) return null;
@@ -101,7 +102,7 @@ async function encodeAudio({ url, from, seconds, bitrate }) {
 
   const priming = await measurePriming();
   const { packets, description } = await encode(length, (c, at, target) => {
-    if (at >= 0 && at < length) target.set(sound.getChannelData(c).subarray(start + at, start + Math.min(at + target.length, length)));
+    if (at >= 0 && at < available) target.set(sound.getChannelData(c).subarray(start + at, start + Math.min(at + target.length, available)));
   });
   const needed = Math.ceil((priming + length) / PACKET);
   const text = (bytes) => {

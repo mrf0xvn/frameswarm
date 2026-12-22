@@ -184,7 +184,11 @@
   /** One turn of the page's animation loop. Returns what its callbacks returned. */
   function animate() {
     const start = time;
-    return [...callbacks].map(([which, callback]) => (callbacks.delete(which) ? callback(start) : undefined));
+    const before = random;
+    const results = [...callbacks].map(([which, callback]) => (callbacks.delete(which) ? callback(start) : undefined));
+    // How often a loop turns while the page loads is up to chance. It must not use up the random numbers of what comes later.
+    if (loading) random = before;
+    return results;
   }
 
   /** With --loop this takes the place of the seek function. */
@@ -243,8 +247,9 @@
     if (config.seek) {
       try {
         const found = (0, eval)(config.seek);
-        // Called through the expression, or a method such as `film.drawAt` would lose its `this`.
-        return typeof found === 'function' ? (0, eval)(`(seconds, frame) => (${config.seek})(seconds, frame)`) : null;
+        if (typeof found !== 'function') return null;
+        const owner = /^([\w$.]+)\.[\w$]+$/.exec(config.seek)?.[1]; // a method such as `film.drawAt` needs its object
+        return owner ? found.bind((0, eval)(owner)) : found;
       } catch {
         return null;
       }
@@ -270,11 +275,21 @@
     return value instanceof HTMLCanvasElement || (typeof OffscreenCanvas !== 'undefined' && value instanceof OffscreenCanvas);
   }
 
+  /** Whether a script of the page has failed. Pictures and the like that are missing do not count. */
+  let broken = false;
+  const noticeFailure = ({ error, target }) => (broken ||= Boolean(error) || target instanceof HTMLScriptElement);
+  addEventListener('error', noticeFailure, true);
+  addEventListener('unhandledrejection', () => (broken = true));
+
   /** The page is ready once `window.ready`, if it has one, is truthy or resolved, and there is a seek function. */
   async function waitUntilReady() {
     let missing;
     const late = () => new Error(`The page was not ready after ${config.loadTimeout / 1000} s: ${missing}`);
-    const patience = setTimeout(() => tell({ type: 'waiting', message: missing }), PATIENCE_MS);
+    let patient = true;
+    const patience = setTimeout(() => {
+      patient = false;
+      tell({ type: 'waiting', message: missing });
+    }, PATIENCE_MS);
     const deadline = machine.now() + config.loadTimeout;
     for (;;) {
       const { ready } = window;
@@ -290,6 +305,9 @@
       else
         missing = config.seek ? `${config.seek} is not a function` : 'no seek function. Define window.seek = (seconds) => { draw }, or pass --seek or --loop.';
       if (machine.now() > deadline) throw late();
+      // Nothing is on its way any more that could still bring the function.
+      if (!seek && broken && !patient && ready === undefined && document.readyState === 'complete')
+        throw new Error(`The page is not ready, and one of its scripts has failed: ${missing}`);
       await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
     }
   }

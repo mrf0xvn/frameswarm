@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { addAudio, codecOf, FfmpegSink, hasFfmpeg } from './ffmpeg.js';
+import { addAudio, codecOf, ENCODERS, FfmpegSink, hasFfmpeg } from './ffmpeg.js';
 import { Swarm } from './swarm.js';
 import { countFrames, parseFps } from './fps.js';
 import { encodeAudio, isKnownToFail, probeEncoder, remember } from './helper.js';
@@ -58,8 +58,8 @@ async function durationInSource(page) {
   const html = await readFile(file, 'utf8')
     .catch(() => readFile(join(file, 'index.html'), 'utf8'))
     .catch(() => '');
-  const found = /\bwindow\.duration\s*=\s*(\d+(?:\.\d+)?)[ \t]*(?=[;,}<\r\n]|\/\/|$)/.exec(html);
-  return found ? Number(found[1]) : undefined;
+  const lengths = [...html.matchAll(/\bwindow\.duration\s*=\s*(\d+(?:\.\d+)?)[ \t]*(?=[;,}<\r\n]|\/\/|$)/g)];
+  return lengths.length ? Number(lengths.at(-1)?.[1]) : undefined;
 }
 
 /**
@@ -76,6 +76,7 @@ export async function render(options) {
   const length = options.duration ?? (await durationInSource(options.page));
   const workers = options.workers ?? defaultWorkers(length && frames(Math.max(0, length - (options.duration ? 0 : from))));
   const named = ['auto', 'browser', 'ffmpeg'].includes(encoder) ? null : encoder;
+  if (named && !ENCODERS.includes(named)) throw new Error(`Unknown encoder ${named}. Known: ${ENCODERS.join(', ')}`);
   const makes = named ? codecOf(named) : 'h264';
   if (named && options.codec && options.codec !== makes) throw new Error(`${named} does not make ${options.codec}`);
   /** @type {Job} */
@@ -163,34 +164,56 @@ async function renderVia(way, job) {
   const chromeArgs = switches(way, job);
   const files = audio ? { audio } : undefined;
   const swarm = await Swarm.open({ page, root, size, files, timeout: timeout * 1000, chrome: job.chrome, angle, chromeArgs, log: job.onlog });
-  /** @type {Promise<Mp4Sink | FfmpegSink>[]} */
+  /** @type {(Mp4Sink | FfmpegSink)[]} */
   const sinks = [];
-  let stop = () => {};
-  const aborted = new Promise((_, reject) => signal?.addEventListener('abort', (stop = () => reject(signal.reason)), { once: true }));
+  // Without its browsers, the work comes to an end by itself. It is waited for, so that nothing is written after the cleaning up.
+  const stop = () => void swarm.close();
+  signal?.addEventListener('abort', stop, { once: true });
+  let result;
   try {
-    return await Promise.race([aborted, renderWith(swarm, sinks, partial, way, job)]);
+    signal?.throwIfAborted(); // while the page was looked for
+    result = await renderWith(swarm, sinks, partial, way, job);
+    signal?.throwIfAborted();
   } catch (error) {
-    for (const opening of sinks) await (await opening.catch(() => null))?.close();
+    await swarm.close();
+    for (const sink of sinks) await sink.close();
     await rm(partial, { force: true });
-    throw error;
+    throw signal?.aborted ? signal.reason : error;
   } finally {
     signal?.removeEventListener('abort', stop);
     await swarm.close();
   }
+  if (!result) return null;
+  await publish(partial, job.out);
+  return { ...result, elapsed: job.since() };
 }
 
 /**
- * The work itself. Whoever calls this has to clean up.
+ * Gives the finished video its name. Windows refuses that while another program has the old one open.
+ * @param {string} partial
+ * @param {string} out
+ */
+async function publish(partial, out) {
+  try {
+    await rename(partial, out);
+  } catch (error) {
+    const { code } = /** @type {NodeJS.ErrnoException} */ (error);
+    throw new Error(`The video is finished, but it cannot replace ${out} (${code}). Perhaps another program has that file open. The new one is ${partial}`);
+  }
+}
+
+/**
+ * The work itself. Whoever calls this has to clean up, and to give the file its name.
  * @param {Swarm} swarm
- * @param {Promise<Mp4Sink | FfmpegSink>[]} sinks takes the one that is opened here
+ * @param {(Mp4Sink | FfmpegSink)[]} sinks takes the one that is opened here
  * @param {string} partial where to write before the video is complete
  * @param {Way} way
  * @param {Job} job
- * @returns {Promise<RenderResult | null>}
+ * @returns {Promise<Omit<RenderResult, 'elapsed'> | null>}
  */
 async function renderWith(swarm, sinks, partial, way, job) {
-  const { audio, fps, gop, codec, qp, workers, since } = job;
-  const helper = { url: swarm.server.blank, chrome: swarm.chrome, angle: job.angle, args: switches(way, job) };
+  const { audio, fps, gop, codec, qp, workers, signal, since } = job;
+  const helper = { url: swarm.server.blank, chrome: swarm.chrome, angle: job.angle, args: switches(way, job), signal };
   const { seek, loop, canvas, base, duration } = job;
   const runtime = { fps, gop, qp, codec, seek, loop, canvas, base, duration, raw: way === 'ffmpeg' };
   const launches = Array.from({ length: workers }, (_, i) => swarm.launch({ ...runtime, share: i / workers }, i));
@@ -199,6 +222,10 @@ async function renderWith(swarm, sinks, partial, way, job) {
   probe?.catch(() => {});
   if (!probe) swarm.identity.then((identity) => remember({ identity })).catch(() => {}); // so that a new driver gets a new chance
   const { info } = await Promise.race(launches);
+  const protect = () => {
+    if (swarm.server.uses(job.out)) throw new Error(`The page itself uses ${job.out}. Give the video another name.`);
+  };
+  protect();
   const colours = await probe;
   if (probe && !colours) return null;
   if (info.raw && way !== 'ffmpeg') {
@@ -210,6 +237,7 @@ async function renderWith(swarm, sinks, partial, way, job) {
   const startup = since();
 
   const from = (base * fps.den) / fps.num;
+  if (!duration && info.duration && from >= info.duration) throw new Error(`The video is only ${info.duration} s long, so it cannot start at ${from} s`);
   const total = countFrames(duration ?? (info.duration && info.duration - from), fps);
   const seconds = (total * fps.den) / fps.num;
   const { width, height } = info;
@@ -217,12 +245,11 @@ async function renderWith(swarm, sinks, partial, way, job) {
   const track = audio && way !== 'ffmpeg' ? encodeAudio({ ...helper, args: [] }, { name: 'audio', ...sound }) : Promise.resolve(null);
   track.catch(() => {}); // surfaces when the sink waits for it
   const video = { out: partial, fps, gop, codec, width, height };
-  const opening =
+  const sink =
     way === 'ffmpeg'
-      ? FfmpegSink.create({ ...video, encoder: job.encoder, qp })
-      : Mp4Sink.create({ ...video, total, audio: track, audioPackets: audio ? Math.ceil((seconds * 48000) / 1024) + 16 : 0 });
-  sinks.push(opening);
-  const sink = await opening;
+      ? await FfmpegSink.create({ ...video, encoder: job.encoder, qp, signal })
+      : await Mp4Sink.create({ ...video, total, audio: track, audioPackets: audio ? Math.ceil((seconds * 48000) / 1024) + 16 : 0 });
+  sinks.push(sink);
 
   const verified = await renderFrames({ swarm, launches, sink, total, squeeze: colours?.squeeze ?? false, job });
   let bytes = await sink.finish({ audio: audio ?? null, ...sound });
@@ -231,13 +258,13 @@ async function renderWith(swarm, sinks, partial, way, job) {
     const silent = `${partial}.silent`;
     await rename(partial, silent);
     try {
-      await addAudio({ video: silent, audio, out: partial, ...sound });
+      await addAudio({ video: silent, audio, out: partial, ...sound, signal });
     } finally {
       await rm(silent, { force: true });
     }
     bytes = (await stat(partial)).size;
   }
-  await rename(partial, job.out);
+  protect();
   const encoder = sink instanceof FfmpegSink ? sink.options.encoder : `${codec} in the browser${way === 'browser' ? '' : ', direct'}`;
   return {
     out: job.out,
@@ -249,7 +276,6 @@ async function renderWith(swarm, sinks, partial, way, job) {
     bytes,
     encoder,
     workers,
-    elapsed: since(),
     startup,
     verified,
   };
@@ -330,6 +356,7 @@ async function renderFrames({ swarm, launches, sink, total, squeeze, job }) {
         const measured = await worker.verify(frame, await sink.excerpt(frame));
         verified.push({ frame, ...measured, same: measured.worst.psnr > lowestPsnr(job.qp) && measured.shift <= highestShift(job.qp) });
       } catch (error) {
+        unverified.push(frame); // for another browser, if there is one left
         swarm.excuse(error);
         return;
       }
@@ -366,6 +393,7 @@ async function renderFrames({ swarm, launches, sink, total, squeeze, job }) {
     }
   };
   await Promise.all(launches.map(operate));
+  if (unverified.length) job.onlog('warning', `${unverified.length} ${unverified.length === 1 ? 'frame was' : 'frames were'} not compared with the page.`);
   return verified.sort((a, b) => a.frame - b.frame);
 }
 

@@ -164,8 +164,8 @@ export class Worker {
   }
 
   close() {
+    this.#fail(new Error('The render has ended')); // for whoever still waits for an answer
     this.#closing ??= (async () => {
-      clearTimeout(this.#watchdog);
       const browser = await this.#browser?.catch(() => null);
       await browser?.chrome.close();
       await browser?.profile.release();

@@ -29,10 +29,16 @@ const BT709 = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace'
 
 /**
  * @param {string[]} args
+ * @param {AbortSignal} [signal]
  * @returns {Promise<Buffer>} what it wrote to its standard output
  */
-async function run(args) {
-  const child = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+async function run(args, signal) {
+  const child = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    killSignal: 'SIGKILL',
+    signal,
+  });
   /** @type {Buffer[]} */
   const output = [];
   let stderr = '';
@@ -42,6 +48,9 @@ async function run(args) {
   if (code !== 0) throw new Error(`ffmpeg failed (${code}): ${stderr.trim().slice(-1000)}`);
   return Buffer.concat(output);
 }
+
+/** Names of the encoders that can be asked for. */
+export const ENCODERS = Object.keys(QUALITY);
 
 /** @param {string} encoder */
 export const codecOf = (encoder) => (/hevc|265/.test(encoder) ? 'hevc' : 'h264'); // Apple's players want the tag hvc1 for the first
@@ -57,10 +66,11 @@ export function hasFfmpeg() {
 /**
  * The first encoder that really works on this machine. Being listed by `ffmpeg -encoders` says nothing about the hardware.
  * @param {'h264' | 'hevc'} codec
+ * @param {AbortSignal} [signal]
  */
-export async function pickEncoder(codec) {
+export async function pickEncoder(codec, signal) {
   for (const name of PREFERENCE[codec]) {
-    const works = await run(['-f', 'lavfi', '-i', 'color=s=256x256:d=0.1', '-c:v', name, '-f', 'null', '-']).then(
+    const works = await run(['-f', 'lavfi', '-i', 'color=s=256x256:d=0.1', '-c:v', name, '-f', 'null', '-'], signal).then(
       () => true,
       () => false,
     );
@@ -71,15 +81,15 @@ export async function pickEncoder(codec) {
 
 /**
  * Adds a soundtrack to a finished video. The video is copied, and its length rules: longer sound is cut, shorter
- * sound is followed by silence. (`-shortest` would drop frames from the end of the video instead.)
- * @param {{ video: string, audio: string, out: string, from: number, seconds: number, bitrate: number }} job `from` is
- *   where in the sound the video starts
+ * sound is followed by silence. Surround sound becomes stereo. (`-shortest` would drop frames from the end of the video instead.)
+ * @param {{ video: string, audio: string, out: string, from: number, seconds: number, bitrate: number, signal?: AbortSignal }} job
+ *   `from` is where in the sound the video starts
  */
-export function addAudio({ video, audio, out, from, seconds, bitrate }) {
+export function addAudio({ video, audio, out, from, seconds, bitrate, signal }) {
   return run([
     '-i', video, '-ss', from.toFixed(6), '-i', audio, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', `${bitrate}`,
-    '-af', 'apad', '-t', seconds.toFixed(6), '-movflags', '+faststart', '-f', 'mp4', out,
-  ]); // prettier-ignore
+    '-af', 'aformat=channel_layouts=mono|stereo,apad', '-t', seconds.toFixed(6), '-movflags', '+faststart', '-f', 'mp4', out,
+  ], signal); // prettier-ignore
 }
 
 /**
@@ -92,18 +102,18 @@ export class FfmpegSink {
   /** @type {{ from: number, frames: number, path: string }[]} */
   #parts = [];
   #count = 0;
+  #closed = false;
 
   /**
-   * @param {{ out: string, folder: string, encoder: string, qp: number, gop: number, fps: { num: number, den: number }, width: number, height: number }} options
+   * @param {{ out: string, folder: string, encoder: string, qp: number, gop: number, fps: { num: number, den: number }, width: number, height: number, signal?: AbortSignal }} options
    */
   constructor(options) {
     this.options = options;
   }
 
-  /** @param {{ out: string, codec: 'h264' | 'hevc', encoder: string | null, qp: number, gop: number, fps: { num: number, den: number }, width: number, height: number }} options */
+  /** @param {{ out: string, codec: 'h264' | 'hevc', encoder: string | null, qp: number, gop: number, fps: { num: number, den: number }, width: number, height: number, signal?: AbortSignal }} options */
   static async create({ codec, encoder, ...options }) {
-    const name = encoder ?? (await pickEncoder(codec));
-    if (!QUALITY[name]) throw new Error(`Unknown encoder ${name}. Known: ${Object.keys(QUALITY).join(', ')}`);
+    const name = encoder ?? (await pickEncoder(codec, options.signal));
     const folder = await mkdtemp(join(dirname(resolve(options.out)), '.frameswarm-'));
     return new FfmpegSink({ ...options, encoder: name, folder });
   }
@@ -113,6 +123,7 @@ export class FfmpegSink {
    * @param {number} from
    */
   begin(worker, from) {
+    if (this.#closed) throw new Error('The render has ended'); // or this ffmpeg would wait for frames for ever
     const { folder, encoder, qp, gop, fps, width, height } = this.options;
     const path = join(folder, `${this.#count++}.mp4`); // Matroska would round the time of every frame to a millisecond
     const padded = Math.ceil(width / 4) * 4;
@@ -185,11 +196,10 @@ export class FfmpegSink {
   async excerpt(frame) {
     const part = this.#partWith(frame);
     if (!part) throw new Error('Nothing has been encoded');
-    const { fps } = this.options;
-    const seconds = ((frame - part.from - 0.5) * fps.den) / fps.num; // halfway from the frame before, where rounding does no harm
-    return {
-      picture: await run(['-ss', Math.max(0, seconds).toFixed(6), '-i', part.path, '-frames:v', '1', '-pix_fmt', 'yuv420p', '-f', 'rawvideo', 'pipe:1']),
-    };
+    const { fps, signal } = this.options;
+    const seconds = Math.max(0, ((frame - part.from - 0.5) * fps.den) / fps.num); // halfway from the frame before, where rounding does no harm
+    const args = ['-ss', seconds.toFixed(6), '-i', part.path, '-frames:v', '1', '-pix_fmt', 'yuv420p', '-f', 'rawvideo', 'pipe:1'];
+    return { picture: await run(args, signal) };
   }
 
   /**
@@ -197,7 +207,7 @@ export class FfmpegSink {
    * @param {{ audio: string | null, from: number, seconds: number, bitrate: number }} options
    */
   async finish({ audio, from, seconds, bitrate }) {
-    const { out, folder, fps } = this.options;
+    const { out, folder, fps, signal } = this.options;
     const list = join(folder, 'list.txt');
     this.#parts.sort((a, b) => a.from - b.from);
     // The length says where the next part starts. Left to itself, ffmpeg would guess it from the last frame.
@@ -205,8 +215,8 @@ export class FfmpegSink {
       `file '${path.replaceAll('\\', '/').replaceAll("'", "'\\''")}'\nduration ${((frames * fps.den) / fps.num).toFixed(6)}\n`;
     await writeFile(list, this.#parts.map(entry).join(''));
     const joined = join(folder, 'video.mp4');
-    await run(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', joined]);
-    if (audio) await addAudio({ video: joined, audio, out, from, seconds, bitrate });
+    await run(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', joined], signal);
+    if (audio) await addAudio({ video: joined, audio, out, from, seconds, bitrate, signal });
     else await rename(joined, out);
     return (await stat(out)).size;
   }
@@ -221,6 +231,7 @@ export class FfmpegSink {
   }
 
   async close() {
+    this.#closed = true;
     for (const worker of [...this.#open.keys()]) this.#kill(worker);
     await rm(this.options.folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

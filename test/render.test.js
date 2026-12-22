@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,7 +77,8 @@ function heard(file) {
     const peak = second.reduce((best, value, i) => (Math.abs(value) > Math.abs(second[best]) ? i : best), 0);
     if (Math.abs(second[peak]) > 1000) peaks.push(from + peak);
   }
-  return { peaks, length: samples.length };
+  const probe = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=channels', '-of', 'csv=p=0', file]);
+  return { peaks, length: samples.length, channels: parseInt(probe.stdout) };
 }
 
 /** Presentation times of the frames in microseconds. */
@@ -216,13 +217,38 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
 
   test('a render can be stopped, and leaves nothing behind', async () => {
     const stopped = join(folder, 'stopped');
+    const moments = {
+      'before it starts': (stop) => void stop(),
+      'while the browsers start': (stop) => void setTimeout(stop, 300),
+      'with the first frame': (stop) => stop,
+      'with the last frame': (stop) => (progress) => progress.frames === progress.total && stop(),
+    };
     for (const encoder of encoders) {
-      const stopping = new AbortController();
-      const options = { page: page('duration=30'), out: join(stopped, 'out.mp4'), size, angle, workers: 2, encoder, signal: stopping.signal, ...quiet };
-      await assert.rejects(render({ ...options, onprogress: () => stopping.abort(new Error('enough')) }), /^Error: enough$/);
-      assert.deepEqual(await readdir(stopped), [], encoder);
+      for (const [name, when] of Object.entries(moments)) {
+        const stopping = new AbortController();
+        const onprogress = when(() => stopping.abort(new Error('enough')));
+        const options = { page: page('duration=3'), out: join(stopped, 'out.mp4'), size, angle, workers: 2, encoder, signal: stopping.signal, ...quiet };
+        await assert.rejects(render({ ...options, onprogress }), /^Error: enough$/, `${name}, ${encoder}`);
+        assert.deepEqual(await readdir(stopped).catch(() => []), [], `${name}, ${encoder}`);
+      }
     }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    assert.deepEqual(await readdir(stopped), [], 'and nothing comes later');
     await rm(stopped, { recursive: true });
+  });
+
+  test('a file that the page uses is not overwritten', async () => {
+    const own = join(folder, 'own');
+    await mkdir(own);
+    await copyFile(fileURLToPath(new URL('./pages/counter.html', import.meta.url)), join(own, 'clip.html'));
+    await writeFile(join(own, 'clip.mp4'), 'precious');
+    await assert.rejects(
+      render({ page: join(own, 'clip.html?loads=clip.mp4'), out: join(own, 'clip.mp4'), size, angle, workers: 1, ...quiet }),
+      /The page itself uses/,
+    );
+    assert.equal(await readFile(join(own, 'clip.mp4'), 'utf8'), 'precious');
+    assert.deepEqual((await readdir(own)).sort(), ['clip.html', 'clip.mp4']);
+    await rm(own, { recursive: true });
   });
 
   test('every browser is heard, but nothing twice', async () => {
@@ -262,6 +288,8 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
       { seconds: 4, encoder: 'libx264' },
       { seconds: 2, encoder: 'libx264' },
       { seconds: 4, encoder: 'libx264', from: 1 },
+      { seconds: 4, encoder: 'libx264', channels: 6 },
+      { seconds: 1, from: 2 }, // it ends before the video starts
     ];
     for (const { seconds, from = 0, channels, encoder = 'auto' } of cases) {
       const name = JSON.stringify({ seconds, from, channels, encoder });
@@ -274,7 +302,8 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
         ),
       );
       await render({ page: page('duration=4'), out, size, angle, workers: 2, gop: 20, audio, from, encoder, ...quiet });
-      const { peaks, length } = heard(out);
+      const { peaks, length, channels: heardChannels } = heard(out);
+      assert.equal(heardChannels, channels > 2 ? 2 : 1, name);
       const expected = positions
         .filter((position) => position >= from * RATE && position < Math.min(4, seconds) * RATE)
         .map((position) => position - from * RATE);
@@ -297,10 +326,13 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     const attempt = (options) => render({ out, size, angle, workers: 2, ...quiet, ...options });
     await assert.rejects(attempt({ page: page('throws') }), /Frame 40: Error: out of paint/);
     await assert.rejects(attempt({ page: page('via=nothing'), timeout: 1 }), /no seek function/);
+    await assert.rejects(attempt({ page: page('broken') }), /one of its scripts has failed: no seek function[^]*no such colour/);
     await assert.rejects(attempt({ page: 'no-such-page.html' }), /No such page/);
     await assert.rejects(attempt({ page: page(), audio: 'no-such-file.wav' }), /No such sound file/);
     await assert.rejects(attempt({ page: page(), chrome: join(folder, 'no-such-browser') }), /^Error: No browser at/);
     await assert.rejects(attempt({ page: page(), codec: 'hevc', encoder: 'libx264' }), /libx264 does not make hevc/);
+    await assert.rejects(attempt({ page: page(), encoder: 'x264' }), /Unknown encoder x264/);
+    await assert.rejects(attempt({ page: page('duration=2'), from: 5 }), /The video is only 2 s long, so it cannot start at 5 s/);
     await assert.rejects(attempt({ page: page('odd') }), /321x240\. Video needs an even width/);
     assert.ok(!existsSync(out));
   });
@@ -311,7 +343,7 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     for (const file of files) assert.equal((await readFile(file)).toString('latin1', 1, 4), 'PNG');
   });
 
-  for (const query of ['via=random', 'via=random&late']) {
+  for (const query of ['via=random', 'via=random&late', 'via=random&watched']) {
     test(`random numbers are the same in every browser, and whichever frame came before (${query})`, async () => {
       const { frames, different } = await compare({ page: page(`${query}&duration=4`), size, angle, frames: 20, ...quiet });
       assert.deepEqual({ frames, different }, { frames: 20, different: [] });

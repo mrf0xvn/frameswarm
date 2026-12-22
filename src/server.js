@@ -48,6 +48,8 @@ const TYPES = {
  */
 export async function startServer({ root, files = {}, onsocket }) {
   const secret = `/__frameswarm-${randomBytes(16).toString('hex')}`;
+  /** Every file that has been asked for. */
+  const used = new Set(Object.values(files).map(nameOf));
 
   let host = '';
   const server = createServer(async (request, response) => {
@@ -67,6 +69,7 @@ export async function startServer({ root, files = {}, onsocket }) {
       response.writeHead(path === '/favicon.ico' ? 204 : 404).end(); // browsers ask for an icon on their own
       return;
     }
+    used.add(nameOf(file));
     const headers = {
       'Content-Type': TYPES[extname(file).toLowerCase()] || 'application/octet-stream',
       'Accept-Ranges': 'bytes',
@@ -111,12 +114,17 @@ export async function startServer({ root, files = {}, onsocket }) {
     /** An empty page of the same origin, and the folder `files` are served from. */
     blank: `http://${host}${secret}/`,
     socketUrl: `ws://${host}${secret}/ws/`,
+    /** Whether the page has loaded this file. @param {string} file an absolute path */
+    uses: (file) => used.has(nameOf(file)),
     close: () => {
       server.closeAllConnections();
       server.close();
     },
   };
 }
+
+/** Windows and macOS do not tell upper and lower case apart in file names. @param {string} file */
+const nameOf = (file) => (process.platform === 'linux' ? file : file.toLowerCase());
 
 /**
  * The decoded path of a request, or null when it is malformed.

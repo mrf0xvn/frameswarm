@@ -9,6 +9,7 @@
   const query = new URLSearchParams(location.search);
   if (query.has('probe')) document.createElement('canvas').getContext('webgl').getExtension('WEBGL_lose_context').loseContext(); // as PixiJS does
   const via = query.get('via') ?? 'dom';
+  if (query.has('broken')) throw new Error('no such colour');
   let canvas = document.querySelector('canvas');
   if (via === 'returned' || via === 'offscreen') canvas.remove();
   if (via === 'returned') canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 240 });
@@ -67,6 +68,14 @@
     // Stars that are placed while the page loads, or with the first frame, and twinkle differently in every frame.
     const scatter = () => Array.from({ length: 200 }, () => [Math.random() * 320, Math.random() * 240]);
     let stars = query.has('late') ? null : scatter();
+    if (query.has('watched')) {
+      // A loop for people who open the page themselves. How often it turns before the page is ready is up to chance.
+      requestAnimationFrame(function play() {
+        draw();
+        requestAnimationFrame(play);
+      });
+      window.ready = new Promise((resolve) => setTimeout(resolve, 300)).then(() => (stars = scatter()));
+    }
     draw = () => {
       stars ??= scatter();
       context.clearRect(0, 0, 320, 240);
@@ -169,6 +178,7 @@
       draw(0, step++);
     });
   } else if (via !== 'nothing') window.seek = draw;
+  if (query.has('loads')) window.ready = fetch(query.get('loads'));
   if (query.has('slow')) {
     // The real function arrives together with the promise.
     const real = window.seek;
