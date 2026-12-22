@@ -1,0 +1,175 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+
+const FFMPEG = process.env.FFMPEG || 'ffmpeg';
+
+/**
+ * How to ask each encoder for constant quality.
+ * @type {Record<string, (qp: number) => string[]>}
+ */
+const QUALITY = {
+  h264_nvenc: (qp) => ['-preset', 'p4', '-rc', 'constqp', '-qp', `${qp}`, '-bf', '0'],
+  hevc_nvenc: (qp) => ['-preset', 'p4', '-rc', 'constqp', '-qp', `${qp}`, '-bf', '0'],
+  h264_videotoolbox: (qp) => ['-q:v', `${Math.max(1, 100 - 2 * qp)}`],
+  hevc_videotoolbox: (qp) => ['-q:v', `${Math.max(1, 100 - 2 * qp)}`],
+  h264_qsv: (qp) => ['-global_quality', `${qp}`],
+  hevc_qsv: (qp) => ['-global_quality', `${qp}`],
+  h264_amf: (qp) => ['-rc', 'cqp', '-qp_i', `${qp}`, '-qp_p', `${qp}`],
+  hevc_amf: (qp) => ['-rc', 'cqp', '-qp_i', `${qp}`, '-qp_p', `${qp}`],
+  libx264: (qp) => ['-preset', 'veryfast', '-crf', `${qp}`],
+  libx265: (qp) => ['-preset', 'fast', '-crf', `${qp}`, '-x265-params', 'log-level=error'],
+};
+const PREFERENCE = {
+  h264: ['h264_nvenc', 'h264_videotoolbox', 'h264_qsv', 'h264_amf', 'libx264'],
+  hevc: ['hevc_nvenc', 'hevc_videotoolbox', 'hevc_qsv', 'hevc_amf', 'libx265'],
+};
+const BT709 = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv'];
+
+/** @param {string[]} args */
+async function run(args) {
+  const child = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => (stderr += chunk));
+  const [code] = await once(child, 'close');
+  if (code !== 0) throw new Error(`ffmpeg failed (${code}): ${stderr.trim().slice(-1000)}`);
+}
+
+/** Whether ffmpeg can be started at all. */
+export function hasFfmpeg() {
+  return run(['-version']).then(
+    () => true,
+    () => false,
+  );
+}
+
+/**
+ * The first encoder that really works on this machine. Being listed by `ffmpeg -encoders` says nothing about the hardware.
+ * @param {'h264' | 'hevc'} codec
+ */
+export async function pickEncoder(codec) {
+  for (const name of PREFERENCE[codec]) {
+    const works = await run(['-f', 'lavfi', '-i', 'color=s=256x256:d=0.1', '-c:v', name, '-f', 'null', '-']).then(
+      () => true,
+      () => false,
+    );
+    if (works) return name;
+  }
+  throw new Error(`ffmpeg has no working ${codec} encoder`);
+}
+
+/**
+ * Adds a soundtrack to a finished video. The video is copied, and its length rules: longer sound is cut, shorter
+ * sound is followed by silence. (`-shortest` would drop frames from the end of the video instead.)
+ * @param {{ video: string, audio: string, out: string, seconds: number, bitrate: number }} job
+ */
+export function addAudio({ video, audio, out, seconds, bitrate }) {
+  return run([
+    '-i', video, '-i', audio, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', `${bitrate}`,
+    '-af', 'apad', '-t', seconds.toFixed(6), '-movflags', '+faststart', '-f', 'mp4', out,
+  ]); // prettier-ignore
+}
+
+/**
+ * Encodes raw frames outside the browser: one ffmpeg process per run of frames, joined without re-encoding at the end.
+ * Used when the browser has no hardware encoder, or when an encoder is asked for by name.
+ */
+export class FfmpegSink {
+  /** @type {Map<number, { child: import('node:child_process').ChildProcess, closed: Promise<any[]>, from: number, path: string, stderr: string }>} */
+  #open = new Map();
+  /** @type {{ from: number, path: string }[]} */
+  #parts = [];
+  #count = 0;
+
+  /**
+   * @param {{ out: string, folder: string, encoder: string, qp: number, gop: number, fps: { num: number, den: number }, width: number, height: number }} options
+   */
+  constructor(options) {
+    this.options = options;
+  }
+
+  /** @param {{ out: string, codec: 'h264' | 'hevc', encoder: string | null, qp: number, gop: number, fps: { num: number, den: number }, width: number, height: number }} options */
+  static async create({ codec, encoder, ...options }) {
+    const name = encoder ?? (await pickEncoder(codec));
+    if (!QUALITY[name]) throw new Error(`Unknown encoder ${name}. Known: ${Object.keys(QUALITY).join(', ')}`);
+    const folder = await mkdtemp(join(dirname(resolve(options.out)), '.frameswarm-'));
+    return new FfmpegSink({ ...options, encoder: name, folder });
+  }
+
+  /**
+   * @param {number} worker
+   * @param {number} from
+   */
+  begin(worker, from) {
+    const { folder, encoder, qp, gop, fps, width, height } = this.options;
+    const path = join(folder, `${this.#count++}.mkv`);
+    const padded = Math.ceil(width / 4) * 4;
+    const args = [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-f', 'rawvideo', '-pix_fmt', 'nv12', '-video_size', `${padded}x${height}`, '-framerate', `${fps.num}/${fps.den}`, ...BT709, '-i', 'pipe:0',
+      ...(padded === width ? [] : ['-vf', `crop=${width}:${height}:0:0`]),
+      '-c:v', encoder, ...QUALITY[encoder](qp), '-g', `${gop}`, '-pix_fmt', encoder.startsWith('lib') ? 'yuv420p' : 'nv12', ...BT709, path,
+    ]; // prettier-ignore
+    const child = spawn(FFMPEG, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+    const part = { child, closed: once(child, 'close'), from, path, stderr: '' };
+    child.stderr.on('data', (chunk) => (part.stderr += chunk));
+    child.stdin.on('error', () => {}); // reported through the exit code
+    this.#open.set(worker, part);
+  }
+
+  /**
+   * Resolves when ffmpeg has taken the frame, or is gone, which `end` reports.
+   * @param {number} worker
+   * @param {number} _frame
+   * @param {Buffer} data
+   * @returns {Promise<void>}
+   */
+  write(worker, _frame, data) {
+    const input = this.#open.get(worker)?.child.stdin;
+    return new Promise((resolve) => (input ? input.write(data, () => resolve()) : resolve()));
+  }
+
+  /** @param {number} worker */
+  async end(worker) {
+    const part = this.#open.get(worker);
+    if (!part) return;
+    this.#open.delete(worker);
+    part.child.stdin?.end();
+    const [code] = await part.closed;
+    if (code !== 0) throw new Error(`${this.options.encoder} failed (${code}): ${part.stderr.trim().slice(-1000)}`);
+    this.#parts.push(part);
+  }
+
+  /**
+   * Drops the unfinished part of a worker that died. All of its run is missing now.
+   * @param {number} worker
+   * @param {{ from: number }} run
+   */
+  abandon(worker, { from }) {
+    this.#open.get(worker)?.child.kill();
+    this.#open.delete(worker);
+    return from;
+  }
+
+  /**
+   * Joins the parts, adds the sound and returns the size of the file.
+   * @param {{ audio: string | null, seconds: number, bitrate: number }} options
+   */
+  async finish({ audio, seconds, bitrate }) {
+    const { out, folder } = this.options;
+    const list = join(folder, 'list.txt');
+    this.#parts.sort((a, b) => a.from - b.from);
+    await writeFile(list, this.#parts.map(({ path }) => `file '${path.replaceAll('\\', '/').replaceAll("'", "'\\''")}'\n`).join(''));
+    const joined = join(folder, 'video.mp4');
+    await run(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', joined]);
+    if (audio) await addAudio({ video: joined, audio, out, seconds, bitrate });
+    else await rename(joined, out);
+    return (await stat(out)).size;
+  }
+
+  async close() {
+    for (const { child } of this.#open.values()) child.kill();
+    await rm(this.options.folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}

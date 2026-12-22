@@ -1,0 +1,79 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Every frame carries its own number</title>
+<style>body { margin: 0 }</style>
+<canvas width="320" height="240"></canvas>
+<script>
+  // Frame number in binary: 16 squares, white is 1. The background moves so that every frame has something to encode.
+  // ?via= chooses how the page hands over its picture, see the cases in render.test.js.
+  const query = new URLSearchParams(location.search);
+  const via = query.get('via') ?? 'dom';
+  let canvas = document.querySelector('canvas');
+  if (via === 'returned' || via === 'offscreen') canvas.remove();
+  if (via === 'returned') canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 240 });
+  if (via === 'offscreen') window.canvas = canvas = new OffscreenCanvas(320, 240);
+
+  function picture(context, seconds, frame) {
+    context.fillStyle = `hsl(${(seconds * 40) % 360} 60% 40%)`;
+    context.fillRect(0, 0, 320, 240);
+    for (let bit = 0; bit < 16; bit++) {
+      context.fillStyle = (frame >> bit) & 1 ? '#fff' : '#000';
+      context.fillRect((bit % 8) * 40, 40 + Math.floor(bit / 8) * 80, 40, 80);
+    }
+  }
+
+  const context = via === 'webgl' ? null : canvas.getContext('2d');
+  let draw = (seconds, frame) => picture(context, seconds, frame);
+  if (via === 'webgl') {
+    // Without preserveDrawingBuffer the picture is gone as soon as the browser gets a turn.
+    const gl = canvas.getContext('webgl2');
+    draw = (seconds, frame) => {
+      gl.enable(gl.SCISSOR_TEST);
+      const fill = (x, y, w, h, ...colour) => {
+        gl.scissor(x, 240 - y - h, w, h);
+        gl.clearColor(...colour, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      };
+      fill(0, 0, 320, 240, 0.2, 0.3 + 0.2 * Math.sin(seconds), 0.4);
+      for (let bit = 0; bit < 16; bit++) {
+        const on = (frame >> bit) & 1;
+        fill((bit % 8) * 40, 40 + Math.floor(bit / 8) * 80, 40, 80, on, on, on);
+      }
+    };
+    if (query.has('crash') && !localStorage.crashed) {
+      const steady = draw;
+      draw = (seconds, frame) => {
+        steady(seconds, frame);
+        if (frame !== Number(query.get('crash'))) return;
+        localStorage.crashed = 1;
+        gl.getExtension('WEBGL_lose_context').loseContext();
+      };
+    }
+  }
+  if (via === 'half') {
+    // Half see-through white on nothing. A video shows it on black.
+    draw = (_, frame) => {
+      context.clearRect(0, 0, 320, 240);
+      context.fillStyle = 'rgb(255 255 255 / 50%)';
+      context.fillRect(0, 0, 320, 240);
+    };
+  }
+
+  const later = (work) => new Promise((resolve) => setTimeout(() => resolve(work()), 1));
+  if (query.has('throws')) {
+    draw = (_, frame) => {
+      if (frame === 40) throw new Error('out of paint');
+    };
+  }
+  window.duration = Number(query.get('duration') ?? 10);
+  if (via === 'returned') window.frame = (seconds) => (draw(seconds, Math.round(seconds * 30)), canvas.toDataURL('image/png'));
+  else if (via === 'async') window.seek = (seconds, frame) => later(() => draw(seconds, frame));
+  else if (via === 'expression') window.film = { show: draw };
+  else if (via !== 'nothing') window.seek = draw;
+  if (query.has('slow')) {
+    // The real function arrives together with the promise.
+    const real = window.seek;
+    window.seek = () => {};
+    window.ready = later(() => void (window.seek = real));
+  }
+</script>

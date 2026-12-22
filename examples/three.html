@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frameswarm example: three.js</title>
+<style>
+  body { margin: 0; background: #111 }
+</style>
+<script type="importmap">
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js" } }
+</script>
+<script type="module">
+  import * as THREE from 'three';
+
+  const [width, height] = [1080, 1920];
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(width, height);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+  document.body.append(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#141b33');
+  scene.fog = new THREE.Fog('#141b33', 14, 30);
+  const camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 100);
+  const sun = new THREE.DirectionalLight('#ffe2c4', 3.2);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -5, right: 5, top: 6, bottom: -5 });
+  scene.add(sun, new THREE.HemisphereLight('#9db8ff', '#5a3a4a', 2.2));
+
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(30, 64), new THREE.MeshStandardMaterial({ color: '#2b3763', roughness: 0.85 }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -2.6;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  // Two strands of boxes that wind around each other.
+  const COUNT = 96;
+  const boxes = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.4 }), COUNT);
+  boxes.castShadow = boxes.receiveShadow = true;
+  for (let i = 0; i < COUNT; i++) boxes.setColorAt(i, new THREE.Color().setHSL(i % 2 ? 0.05 + 0.08 * (i / COUNT) : 0.52 + 0.1 * (i / COUNT), 0.8, 0.58));
+  scene.add(boxes);
+
+  window.duration = 10;
+  const pose = new THREE.Object3D();
+  window.seek = (seconds) => {
+    const turn = (seconds / window.duration) * Math.PI * 2; // everything makes whole turns, so the video loops
+    for (let i = 0; i < COUNT; i++) {
+      const along = Math.floor(i / 2) / (COUNT / 2 - 1);
+      const angle = along * Math.PI * 3 + turn + (i % 2) * Math.PI;
+      const size = 0.24 + 0.1 * Math.sin(along * Math.PI) + 0.05 * Math.sin(turn * 3 + along * 12);
+      pose.position.set(Math.cos(angle) * 1.15, along * 5 - 2, Math.sin(angle) * 1.15);
+      pose.rotation.set(turn, angle, turn);
+      pose.scale.setScalar(size);
+      pose.updateMatrix();
+      boxes.setMatrixAt(i, pose.matrix);
+    }
+    boxes.instanceMatrix.needsUpdate = true;
+    camera.position.set(Math.sin(turn) * 11.5, 2.2, Math.cos(turn) * 11.5);
+    camera.lookAt(0, 0.35, 0);
+    sun.position.set(Math.sin(turn + 0.9) * 7, 7, Math.cos(turn + 0.9) * 7);
+    renderer.render(scene, camera);
+  };
+</script>

@@ -1,0 +1,56 @@
+{
+  "name": "frameswarm",
+  "version": "0.1.0",
+  "description": "Render canvas and WebGL animations to MP4 as fast as the GPU can go: a swarm of the Chrome you already have, each encoding on the GPU. No Electron, no native addon, no ffmpeg.",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "keywords": [
+    "canvas",
+    "webgl",
+    "three.js",
+    "mp4",
+    "video",
+    "render",
+    "webcodecs",
+    "nvenc",
+    "headless-chrome",
+    "deterministic"
+  ],
+  "engines": {
+    "node": ">=20.11"
+  },
+  "bin": {
+    "frameswarm": "bin/frameswarm.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "bin",
+    "src",
+    "types",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check": "tsc -p tsconfig.json",
+    "types": "tsc -p tsconfig.json --noEmit false --declaration --emitDeclarationOnly --outDir types",
+    "test": "node --test \"test/*.test.js\"",
+    "bench": "node bench/bench.js",
+    "prepublishOnly": "npm run check && npm run types && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.0"
+  },
+  "author": "mrf0xvn",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mrf0xvn/frameswarm.git"
+  },
+  "homepage": "https://github.com/mrf0xvn/frameswarm#readme",
+  "bugs": "https://github.com/mrf0xvn/frameswarm/issues"
+}

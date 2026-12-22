@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frameswarm example: a 2D canvas</title>
+<style>
+  body { margin: 0; background: #111 }
+</style>
+<canvas width="1920" height="1080"></canvas>
+<script>
+  // The whole contract between a page and frameswarm:
+  //   window.seek(seconds, frame)  draws exactly that moment
+  //   window.duration              length in seconds
+  const canvas = document.querySelector('canvas');
+  const context = canvas.getContext('2d');
+  const { width, height } = canvas;
+
+  window.duration = 8;
+
+  // Everything that looks random is a function of the dot's number, never of Math.random(): frames are drawn out of
+  // order and in several browsers, and each has to see the same dots.
+  const hash = (n) => {
+    const s = Math.sin(n * 127.1) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  const DOTS = Array.from({ length: 900 }, (_, i) => ({
+    radius: 60 + 460 * Math.sqrt(hash(i)),
+    angle: hash(i + 1000) * Math.PI * 2,
+    turns: 1 + Math.floor(hash(i + 2000) * 3), // whole turns, so that the end meets the start
+    size: 2 + 7 * hash(i + 3000) ** 2,
+    hue: 185 + 70 * hash(i + 4000),
+  }));
+
+  window.seek = (seconds) => {
+    const phase = seconds / window.duration;
+    context.fillStyle = '#0b0f1a';
+    context.fillRect(0, 0, width, height);
+    context.globalCompositeOperation = 'lighter';
+    for (const dot of DOTS) {
+      const angle = dot.angle + phase * dot.turns * Math.PI * 2;
+      const breath = 1 + 0.12 * Math.sin(phase * Math.PI * 4 + dot.radius / 60);
+      context.fillStyle = `hsl(${dot.hue} 90% 62%)`;
+      context.beginPath();
+      context.arc(width / 2 + Math.cos(angle) * dot.radius * breath * 1.6, height / 2 + Math.sin(angle) * dot.radius * breath * 0.8, dot.size, 0, Math.PI * 2);
+      context.fill();
+    }
+    context.globalCompositeOperation = 'source-over';
+    context.fillStyle = '#fff';
+    context.font = '600 72px system-ui, sans-serif';
+    context.textAlign = 'center';
+    context.fillText(`${seconds.toFixed(2)} s`, width / 2, height / 2 + 26);
+  };
+
+  // Not needed for rendering: plays the animation when you open the page yourself.
+  if (!navigator.webdriver && !window.__frameswarm) {
+    requestAnimationFrame(function play(now) {
+      window.seek((now / 1000) % window.duration);
+      requestAnimationFrame(play);
+    });
+  }
+</script>
