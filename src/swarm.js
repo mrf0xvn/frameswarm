@@ -26,11 +26,13 @@ export class Swarm {
   #nextId = 0;
   #crashes = 0;
   #closed = false;
+  /** How often each line has been said by each browser, and how often it has been passed on. @type {Map<string, { times: number, by: Map<number, number> }>} */
+  #said = new Map();
   /** @type {(chrome: import('./chrome.js').Chrome) => void} */
   #meet = () => {};
 
   /**
-   * @param {SwarmOptions} options
+   * @param {SwarmOptions & { chrome: string }} options
    * @param {Awaited<ReturnType<typeof startServer>>} server
    * @param {string} url
    */
@@ -38,7 +40,7 @@ export class Swarm {
     this.options = options;
     this.server = server;
     this.url = url;
-    this.chrome = options.chrome ?? findChrome();
+    this.chrome = options.chrome;
     /** What the calendar says to every page. */
     this.epoch = Date.now();
     /** What the browsers run on, known once the first one is up. @type {Promise<string>} */
@@ -47,6 +49,7 @@ export class Swarm {
 
   /** @param {SwarmOptions} options */
   static async open(options) {
+    const chrome = findChrome(options.chrome);
     const { root, path } = await locate(options.page, options.root);
     /** @type {Swarm} */
     let swarm;
@@ -59,7 +62,7 @@ export class Swarm {
         else socket.close();
       },
     });
-    swarm = new Swarm(options, server, root === null ? path : server.origin + path);
+    swarm = new Swarm({ ...options, chrome }, server, root === null ? path : server.origin + path);
     return swarm;
   }
 
@@ -71,10 +74,20 @@ export class Swarm {
   async launch(page, slot) {
     for (;;) {
       const id = this.#nextId++;
-      const { size: viewport, timeout, angle, chromeArgs, log } = this.options;
+      const { size: viewport, timeout, angle, chromeArgs } = this.options;
       const { url, chrome } = this;
-      const worker = new Worker(id, { url, socketUrl: this.server.socketUrl, viewport, timeout, page: { ...page, epoch: this.epoch }, chrome, slot, angle, chromeArgs });
-      if (id === 0) worker.onlog = log; // they all run the same page and would say the same things
+      const worker = new Worker(id, {
+        url,
+        socketUrl: this.server.socketUrl,
+        viewport,
+        timeout,
+        page: { ...page, epoch: this.epoch },
+        chrome,
+        slot,
+        angle,
+        chromeArgs,
+      });
+      worker.onlog = (level, text) => this.#hear(id, level, text);
       worker.onbrowser = this.#meet;
       this.#workers.set(id, worker);
       try {
@@ -85,6 +98,24 @@ export class Swarm {
         this.excuse(error);
       }
     }
+  }
+
+  /**
+   * All browsers run the same page, and most of what they say is the same. A line is passed on when one of them says it
+   * more often than any other has before.
+   * @param {number} id
+   * @param {string} level
+   * @param {string} text
+   */
+  #hear(id, level, text) {
+    const line = `${level} ${text}`;
+    const said = this.#said.get(line) ?? { times: 0, by: new Map() };
+    this.#said.set(line, said);
+    const times = (said.by.get(id) ?? 0) + 1;
+    said.by.set(id, times);
+    if (times <= said.times) return;
+    said.times = times;
+    this.options.log(level, text);
   }
 
   /**

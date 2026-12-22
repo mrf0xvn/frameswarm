@@ -82,7 +82,7 @@ export class Mp4Sink {
     if (this.#closed) return;
     const { total, gop, fps } = this.options;
     const audio = await this.options.audio;
-    for (let group; (group = this.#groups[this.#written])?.missing === 0; ) {
+    for (let group; (group = this.#groups[this.#written])?.missing === 0;) {
       this.#written++;
       await this.writer.writeGroup(group.samples);
       group.samples = [];

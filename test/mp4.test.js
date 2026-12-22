@@ -14,7 +14,7 @@ const CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'edts']);
 /** Reads boxes back: { name: [content, ...] }, containers one level inside the other. */
 function boxes(data) {
   const found = {};
-  for (let at = 0; at < data.length; ) {
+  for (let at = 0; at < data.length;) {
     let size = data.readUInt32BE(at);
     let header = 8;
     const type = data.toString('latin1', at + 4, at + 8);
@@ -33,7 +33,20 @@ function boxes(data) {
 const words = (data, from = 0) => Array.from({ length: Math.floor((data.length - from) / 4) }, (_, i) => data.readUInt32BE(from + i * 4));
 
 /** Follows the tables of a track to its samples, as a player does. */
-function samples(file, { mdia: [{ minf: [{ stbl: [table] }] }] }) {
+function samples(
+  file,
+  {
+    mdia: [
+      {
+        minf: [
+          {
+            stbl: [table],
+          },
+        ],
+      },
+    ],
+  },
+) {
   const [, , count, ...sizes] = words(table.stsz[0]);
   const [, , ...offsets] = words(table.stco[0]);
   const map = words(table.stsc[0]).slice(2);
@@ -94,7 +107,15 @@ test('every sample is where the index says, for groups and sound of uneven lengt
 
 test('sound that is longer than the picture is cut by the edit list', async () => {
   const path = join(folder, 'b.mp4');
-  const audio = { description: Buffer.from([0x11, 0x90]), sampleRate: 48000, channels: 2, bitrate: 192000, priming: 2112, length: 480000, packets: [sample(1, 10)] };
+  const audio = {
+    description: Buffer.from([0x11, 0x90]),
+    sampleRate: 48000,
+    channels: 2,
+    bitrate: 192000,
+    priming: 2112,
+    length: 480000,
+    packets: [sample(1, 10)],
+  };
   const writer = await Mp4Writer.create(path, { frames: 3, groups: 1, audioPackets: 1 });
   await writer.writeGroup([sample(1, 5), sample(2, 5), sample(3, 5)]);
   await writer.writeAudio(audio, 1);

@@ -14,12 +14,7 @@ export class PageError extends Error {}
 /** The browser, its GPU process or its encoder died. Another browser may well finish the job. */
 export class CrashError extends Error {}
 
-/**
- * @typedef {object} Measured a frame of the finished file, compared with what the page draws
- * @property {number} psnr of the luma, in dB
- * @property {{ psnr: number, x: number, y: number }} worst the same for the worst square of 32 x 32 pixels, and where it is
- * @property {number} shift how far the average Y, U or V is off, of 255
- */
+/** @typedef {Pick<import('./index.js').Verified, 'psnr' | 'worst' | 'shift'>} Measured */
 
 /**
  * @typedef {object} PageInfo what a page reports once it can draw
@@ -155,14 +150,17 @@ export class Worker {
   }
 
   /**
-   * Decodes the last of `samples` and compares it with a fresh drawing of `frame`.
+   * Compares a frame of the video with a fresh drawing of it.
    * @param {number} frame
-   * @param {{ codec: string, description: Buffer, samples: Buffer[] }} video
+   * @param {{ codec: string, description: Buffer, samples: Buffer[] } | { picture: Buffer }} video the encoded frames up to
+   *   this one, or the decoded picture in I420
    * @returns {Promise<Measured>}
    */
-  verify(frame, { codec, description, samples }) {
-    const chunks = samples.map((sample) => sample.toString('base64'));
-    return this.#request('verified', { type: 'verify', frame, codec, description: description.toString('base64'), chunks });
+  verify(frame, video) {
+    const text = (/** @type {Buffer} */ data) => data.toString('base64');
+    const encoded =
+      'picture' in video ? { picture: text(video.picture) } : { codec: video.codec, description: text(video.description), chunks: video.samples.map(text) };
+    return this.#request('verified', { type: 'verify', frame, ...encoded });
   }
 
   close() {
@@ -218,6 +216,8 @@ export class Worker {
         return this.#answer(message.type, message);
       case 'limited':
         return this.#answer('limited', message.at);
+      case 'waiting':
+        return this.onlog('warning', `Still waiting for the page: ${message.message}`);
       case 'verified':
         return this.#answer('verified', { psnr: message.psnr, worst: message.worst, shift: message.shift });
       case 'codec':

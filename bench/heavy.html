@@ -19,7 +19,7 @@
   import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
   import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
-  const { innerWidth: width, innerHeight: height } = window;
+  const [width, height] = [1920, 1080];
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setSize(width, height);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;

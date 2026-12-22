@@ -5,14 +5,15 @@ import { delimiter, join } from 'node:path';
 import { Cdp } from './cdp.js';
 
 /**
- * Finds Chrome, Edge or Chromium. `CHROME` or `CHROME_PATH` win over the usual install locations.
+ * Finds Chrome, Edge or Chromium. What the caller asks for comes first, then `CHROME` or `CHROME_PATH`, then the usual places.
+ * @param {string} [executable] a path, or a command in the PATH
  * @returns {string}
  */
-export function findChrome() {
+export function findChrome(executable) {
   const env = process.env;
-  const chosen = env.CHROME || env.CHROME_PATH;
+  const chosen = executable || env.CHROME || env.CHROME_PATH;
   if (chosen) {
-    if (!existsSync(chosen)) throw new Error(`No browser at ${chosen} (from CHROME or CHROME_PATH)`);
+    if (/[\\/]/.test(chosen) && !existsSync(chosen)) throw new Error(`No browser at ${chosen}${executable ? '' : ' (from CHROME or CHROME_PATH)'}`);
     return chosen;
   }
   const found = candidates(env).find((file) => existsSync(file));
@@ -24,8 +25,8 @@ export function findChrome() {
 function candidates(env) {
   if (process.platform === 'win32') {
     const roots = [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA].filter((r) => r !== undefined);
-    return ['Google\\Chrome\\Application\\chrome.exe', 'Microsoft\\Edge\\Application\\msedge.exe', 'Chromium\\Application\\chrome.exe'].flatMap(
-      (tail) => roots.map((root) => join(root, tail)),
+    return ['Google\\Chrome\\Application\\chrome.exe', 'Microsoft\\Edge\\Application\\msedge.exe', 'Chromium\\Application\\chrome.exe'].flatMap((tail) =>
+      roots.map((root) => join(root, tail)),
     );
   }
   if (process.platform === 'darwin') {
@@ -34,9 +35,7 @@ function candidates(env) {
     );
   }
   const path = (env.PATH || '').split(delimiter);
-  return ['google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser', 'microsoft-edge'].flatMap((name) =>
-    path.map((dir) => join(dir, name)),
-  );
+  return ['google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser', 'microsoft-edge'].flatMap((name) => path.map((dir) => join(dir, name)));
 }
 
 /** ANGLE backend with hardware WebGL on each platform (Chrome's own default on Linux is SwiftShader when headless). */
@@ -85,6 +84,9 @@ export function mergeFeatures(switches) {
   return merged;
 }
 
+/** Exit code of Chrome. */
+const PROFILE_IN_USE = 21;
+
 /** Chrome refuses to run on this machine the way it was started. Trying again would not help. */
 export class SetupError extends Error {}
 
@@ -119,7 +121,10 @@ export class Chrome {
     const chrome = new Chrome(child, cdp);
     const gone = new Promise((resolve) => {
       child.once('error', resolve);
-      child.once('exit', (code) => resolve(new Error(`Chrome exited with code ${code} while starting\n${stderr.trim()}`)));
+      child.once('exit', (code) => {
+        const reason = code === PROFILE_IN_USE ? 'The browser profile is still in use' : `Chrome exited with code ${code} while starting`;
+        resolve(new Error([reason, stderr.trim()].filter(Boolean).join('\n')));
+      });
     });
     const failed = gone.then((error) => Promise.reject(error));
     try {
@@ -128,7 +133,9 @@ export class Chrome {
       // The pipe breaks a moment before the process ends, and only then is it known why.
       const reason = await Promise.race([gone, new Promise((resolve) => setTimeout(resolve, 1000, error))]);
       if (/no-sandbox|no usable sandbox/i.test(stderr)) {
-        throw new SetupError('Chrome cannot start its sandbox. It never can as root, and often not in a container. If you trust the page, add --chrome-arg=--no-sandbox.');
+        throw new SetupError(
+          'Chrome cannot start its sandbox. It never can as root, and often not in a container. If you trust the page, add --chrome-arg=--no-sandbox.',
+        );
       }
       throw reason;
     }
@@ -141,7 +148,8 @@ export class Chrome {
    */
   async firstPage({ width, height }) {
     const { targetInfos } = await this.cdp.send('Target.getTargets');
-    const { targetId } = targetInfos.find((/** @type {any} */ target) => target.type === 'page') ?? (await this.cdp.send('Target.createTarget', { url: 'about:blank' }));
+    const { targetId } =
+      targetInfos.find((/** @type {any} */ target) => target.type === 'page') ?? (await this.cdp.send('Target.createTarget', { url: 'about:blank' }));
     const { sessionId } = await this.cdp.send('Target.attachToTarget', { targetId, flatten: true });
     const page = new Page(this.cdp, sessionId);
     await Promise.all([

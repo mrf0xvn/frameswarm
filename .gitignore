@@ -1,5 +1,4 @@
 node_modules/
-types/
 *.mp4
 *.log
 /out/

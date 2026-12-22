@@ -85,7 +85,10 @@ export async function startServer({ root, files = {}, onsocket }) {
       ...(range && { 'Content-Range': `bytes ${start}-${end}/${info.size}` }),
     });
     if (request.method === 'HEAD' || !info.size) response.end();
-    else createReadStream(file, { start, end }).on('error', () => response.destroy()).pipe(response);
+    else
+      createReadStream(file, { start, end })
+        .on('error', () => response.destroy())
+        .pipe(response);
   });
 
   server.on('upgrade', (request, socket, head) => {

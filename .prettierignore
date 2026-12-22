@@ -1,0 +1,5 @@
+# Written by hand, or data
+*.md
+*.html
+*.yml
+*.json

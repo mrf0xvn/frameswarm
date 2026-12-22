@@ -2,37 +2,40 @@ import { readFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { parseArgs } from 'node:util';
 import { check, doctor, render, stills } from './index.js';
+import { highestShift } from './render.js';
 
-const HELP = `Renders a canvas or WebGL page to an MP4, on every GPU cycle you have.
+const HELP = `Renders a canvas or WebGL page to an MP4.
 
   frameswarm <page> [-o video.mp4] [options]
   frameswarm stills <page> --at 0.5,3,12.25 [-o folder] [options]
   frameswarm check <page> [--frames 100] [options]
   frameswarm doctor
 
-<page> is an HTML file ("scene.html?w=1080&h=1920" works) or a URL. It has to define
-  window.seek = (seconds, frame) => { draw exactly that moment on a canvas }
+<page> is an HTML file ("scene.html?theme=dark" works), a folder with an index.html, or a URL.
+It has to define
+  window.seek = (seconds, frame) => { draw the frame at that time on a canvas }
   window.duration = 12        in seconds, or pass --duration
   window.ready = promise      optional, for pages that load things
 or to animate itself, see --loop.
 
 Video
-  -o, --out <file>          default: the name of the page with .mp4
+  -o, --out <file>          the name of the page with .mp4 by default, in the current folder
       --fps <rate>          30 by default; 60, 29.97, 24000/1001 ...
       --duration <seconds>
-      --from <seconds>      start in the middle, together with --duration for a short preview
+      --from <seconds>      start here. With --duration, only that section is rendered.
       --size <WxH>          browser window, 1920x1080 by default. The video has the size of the canvas.
-      --qp <0-51>           quality, lower is better and larger; 20 by default
+      --qp <0-51>           quality, 20 by default. Lower values look better and make larger files.
       --codec <name>        h264 (default) or hevc
-      --gop <frames>        keyframe distance, two seconds by default
-      --audio <file>        add a soundtrack. The length of the picture rules.
+      --gop <frames>        keyframe interval, two seconds by default
+      --audio <file>        add a soundtrack. The video keeps its length.
       --audio-bitrate <k>   192 by default
-      --verify <frames>     decode this many frames of the finished file and compare them with the page;
+      --verify <frames>     how many frames of the finished file to compare with the page;
                             one per browser by default, 0 for none
 
 Stills
-      --at <seconds,...>    the moments to save
-      --every <seconds>     or one picture every so often, up to --duration
+  -o, --out <folder>        stills by default
+      --at <seconds,...>    the times to save a frame at
+      --every <seconds>     or one frame every so many seconds, up to --duration
       --format <name>       png (default), jpg or webp
 
 Check
@@ -40,23 +43,25 @@ Check
 
 Page
       --seek <expression>   the function that draws a frame, if it is not window.seek
-      --loop                there is no such function: the page animates itself with requestAnimationFrame.
-                            If it counts frames instead of going by the time, add --workers 1.
+      --loop                for a page without such a function: runs its own requestAnimationFrame loop.
+                            If the loop counts frames instead of using the time, add --workers 1.
       --canvas <selector>   the canvas, if there are several
       --root <folder>       folder to serve, if the page loads files from outside its own
 
 Machine
-      --workers <n>         browsers side by side; by default 2 to 6, depending on the length and the processor
+      --workers <n>         number of browsers; by default 2 to 6, depending on the length and the processor
       --encoder <name>      auto (default), browser, ffmpeg, or an ffmpeg encoder such as libx264
       --chrome <file>       browser executable, also CHROME in the environment
       --angle <backend>     d3d11, metal, gl, vulkan, swiftshader ...
       --chrome-arg=<switch> one more switch for the browser, can be repeated
-      --timeout <seconds>   give up on a page that stays silent this long; 120 by default
+      --timeout <seconds>   how long to wait for a page that does not answer; 120 by default
 
       --json                result as JSON on standard output
   -v, --verbose             show everything the page logs
       --version
   -h, --help
+
+Documentation: https://github.com/mrf0xvn/frameswarm/tree/main/docs
 `;
 
 const text = /** @type {const} */ ({ type: 'string' });
@@ -67,8 +72,11 @@ const OPTIONS = {
   encoder: text, chrome: text, angle: text, 'chrome-arg': { ...text, multiple: true }, timeout: text, json: flag, verbose: { ...flag, short: 'v' }, version: flag, help: { ...flag, short: 'h' },
 }; // prettier-ignore
 
-/** Rounding can move the average of a plain picture by one step of 255. Mixed up colour ranges move it by five and more. */
-const SAME_COLOUR_STEPS = 2;
+/**
+ * Writes to standard error, in place of the progress line if there is one.
+ * @param {string} message
+ */
+const say = (message) => process.stderr.write(`${process.stderr.isTTY ? '\r\x1b[K' : ''}${message}\n`);
 
 /** @param {string[]} args */
 export async function main(args) {
@@ -76,7 +84,7 @@ export async function main(args) {
     return await run(args);
   } catch (error) {
     const { message, stack } = /** @type {Error} */ (error);
-    process.stderr.write(`\nframeswarm: ${process.env.DEBUG ? stack : message}\n`);
+    say(`frameswarm: ${process.env.DEBUG ? stack : message}`);
     return 1;
   }
 }
@@ -103,11 +111,14 @@ async function run(args) {
     timeout: number(values, 'timeout', 1),
     /** @type {(level: string, message: string) => void} */
     onlog: (level, message) => {
-      if (values.verbose || level === 'error' || level === 'warning') process.stderr.write(`\r[${level}] ${message}\x1b[K\n`);
+      if (values.verbose || level === 'error' || level === 'warning') say(`[${level}] ${message}`);
     },
   }; // prettier-ignore
   const duration = number(values, 'duration', 0);
-  const print = (/** @type {unknown} */ result) => process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  const print = (/** @type {unknown} */ result) => {
+    const short = (/** @type {string} */ _key, /** @type {unknown} */ value) => (typeof value === 'number' ? Math.round(value * 1000) / 1000 : value);
+    process.stdout.write(`${JSON.stringify(result, short, 2)}\n`);
+  };
 
   if (command === 'doctor') {
     print(await doctor({ chrome, angle, chromeArgs: shared.chromeArgs }));
@@ -116,7 +127,8 @@ async function run(args) {
 
   if (command === 'stills') {
     const format = oneOf(values, 'format', /** @type {const} */ (['png', 'jpg', 'webp']));
-    const files = await stills({ ...shared, times: moments(values.at, number(values, 'every', 0.001), duration), out: values.out ?? 'stills', format });
+    const times = moments(values.at, number(values, 'every', 0.001), duration);
+    const files = await stills({ ...shared, times, out: values.out ?? 'stills', format, fps: values.fps });
     if (values.json) print(files);
     else process.stdout.write(`${files.join('\n')}\n`);
     return 0;
@@ -130,33 +142,42 @@ async function run(args) {
   }
 
   const name = basename(shared.page.replace(/[?#].*$/s, '')) || 'video';
+  const out = values.out ?? `${basename(name, extname(name))}.mp4`;
+  if (!/\.(mp4|m4v)$/i.test(out)) throw new Error(`frameswarm writes MP4 files. Give "${out}" a name that ends in .mp4`);
+  const qp = number(values, 'qp', 0, 51);
+  const interrupted = new AbortController();
+  process.once('SIGINT', () => interrupted.abort(new Error('Stopped'))); // the second time ends the process
   const result = await render({
     ...shared,
     duration,
-    out: values.out ?? `${basename(name, extname(name))}.mp4`,
+    out,
     fps: values.fps,
     from: number(values, 'from', 0),
-    qp: number(values, 'qp', 0, 51),
+    qp,
     gop: number(values, 'gop', 1),
     codec: oneOf(values, 'codec', /** @type {const} */ (['h264', 'hevc'])),
     encoder: values.encoder,
     audio: values.audio,
     audioBitrate: thousand(number(values, 'audio-bitrate', 32, 512)),
     verify: number(values, 'verify', 0),
+    signal: interrupted.signal,
     onprogress: process.stderr.isTTY && !values.json ? showProgress() : undefined,
   });
   if (values.json) print(result);
-  else process.stderr.write(`\r${summary(result)}\x1b[K\n`);
-  const { verified = [] } = result;
-  const wrong = verified.filter(({ same }) => !same);
-  if (wrong.length) {
+  else say(summary(result));
+  const wrong = result.verified.filter(({ same }) => !same);
+  const tinted = wrong.filter(({ shift }) => shift > highestShift(qp ?? 20));
+  if (wrong.length > tinted.length) {
     const list = wrong.map(({ frame, worst }) => `${frame} (around x ${worst.x}, y ${worst.y})`).join(', ');
-    throw new Error(`These frames do not show what the page draws: ${list}. Is something left over from another frame? "frameswarm check" finds out. If every frame builds on the one before, use --workers 1 --verify 0.`);
+    throw new Error(
+      `These frames do not show what the page draws: ${list}. Is something left over from another frame? "frameswarm check" finds out. If every frame builds on the one before, use --workers 1 --verify 0.`,
+    );
   }
-  const tinted = verified.filter(({ shift }) => shift > SAME_COLOUR_STEPS);
   if (tinted.length) {
     const list = tinted.map(({ frame, shift }) => `${frame} (off by ${shift.toFixed(1)} of 255)`).join(', ');
-    throw new Error(`The colours of these frames are wrong: ${list}. Try again with --encoder ffmpeg, and please report this with the output of "frameswarm doctor".`);
+    throw new Error(
+      `The colours of these frames are wrong: ${list}. Try again with --encoder ffmpeg, and please report this with the output of "frameswarm doctor".`,
+    );
   }
   return 0;
 }
@@ -184,7 +205,9 @@ function summary({ out, frames, width, height, fps, duration, bytes, elapsed, st
     const lowest = verified.reduce((a, b) => (b.psnr < a.psnr ? b : a));
     const mean = verified.reduce((sum, { psnr }) => sum + psnr, 0) / verified.length;
     const shift = Math.max(...verified.map((check) => check.shift));
-    lines.push(`${verified.length} ${verified.length === 1 ? 'frame' : 'frames'} compared with the page: ${mean.toFixed(1)} dB on average, lowest ${lowest.psnr.toFixed(1)} dB (frame ${lowest.frame}), colours within ${shift.toFixed(2)} of 255`);
+    lines.push(
+      `${verified.length} ${verified.length === 1 ? 'frame' : 'frames'} compared with the page: ${mean.toFixed(1)} dB on average, lowest ${lowest.psnr.toFixed(1)} dB (frame ${lowest.frame}), colours within ${shift.toFixed(2)} of 255`,
+    );
   }
   return lines.join('\n');
 }
@@ -197,7 +220,9 @@ function showProgress() {
     if (seconds - shown < 0.1 && frames < total) return;
     shown = seconds;
     const rate = frames / Math.max(seconds - start, 0.1);
-    process.stderr.write(`\r${String(frames).padStart(String(total).length)}/${total} frames  ${Math.round(rate)} fps  ${Math.ceil((total - frames) / rate)} s left\x1b[K`);
+    process.stderr.write(
+      `\r${String(frames).padStart(String(total).length)}/${total} frames  ${Math.round(rate)} fps  ${Math.ceil((total - frames) / rate)} s left\x1b[K`,
+    );
   };
 }
 
@@ -232,7 +257,8 @@ function parseSize(value) {
 function number(values, name, min, max = Infinity) {
   if (values[name] === undefined) return undefined;
   const value = Number(values[name]);
-  if (!(value >= min && value <= max)) throw new Error(`--${name} takes a number ${max === Infinity ? `from ${min}` : `from ${min} to ${max}`}, not "${values[name]}"`);
+  if (!(value >= min && value <= max))
+    throw new Error(`--${name} takes a number ${max === Infinity ? `from ${min}` : `from ${min} to ${max}`}, not "${values[name]}"`);
   return value;
 }
 

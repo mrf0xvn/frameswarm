@@ -27,14 +27,24 @@ const PREFERENCE = {
 };
 const BT709 = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv'];
 
-/** @param {string[]} args */
+/**
+ * @param {string[]} args
+ * @returns {Promise<Buffer>} what it wrote to its standard output
+ */
 async function run(args) {
-  const child = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  const child = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  /** @type {Buffer[]} */
+  const output = [];
   let stderr = '';
+  child.stdout.on('data', (chunk) => output.push(chunk));
   child.stderr.on('data', (chunk) => (stderr += chunk));
   const [code] = await once(child, 'close');
   if (code !== 0) throw new Error(`ffmpeg failed (${code}): ${stderr.trim().slice(-1000)}`);
+  return Buffer.concat(output);
 }
+
+/** @param {string} encoder */
+export const codecOf = (encoder) => (/hevc|265/.test(encoder) ? 'hevc' : 'h264'); // Apple's players want the tag hvc1 for the first
 
 /** Whether ffmpeg can be started at all. */
 export function hasFfmpeg() {
@@ -62,11 +72,12 @@ export async function pickEncoder(codec) {
 /**
  * Adds a soundtrack to a finished video. The video is copied, and its length rules: longer sound is cut, shorter
  * sound is followed by silence. (`-shortest` would drop frames from the end of the video instead.)
- * @param {{ video: string, audio: string, out: string, seconds: number, bitrate: number }} job
+ * @param {{ video: string, audio: string, out: string, from: number, seconds: number, bitrate: number }} job `from` is
+ *   where in the sound the video starts
  */
-export function addAudio({ video, audio, out, seconds, bitrate }) {
+export function addAudio({ video, audio, out, from, seconds, bitrate }) {
   return run([
-    '-i', video, '-i', audio, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', `${bitrate}`,
+    '-i', video, '-ss', from.toFixed(6), '-i', audio, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', `${bitrate}`,
     '-af', 'apad', '-t', seconds.toFixed(6), '-movflags', '+faststart', '-f', 'mp4', out,
   ]); // prettier-ignore
 }
@@ -109,7 +120,7 @@ export class FfmpegSink {
       '-hide_banner', '-loglevel', 'error', '-y',
       '-f', 'rawvideo', '-pix_fmt', 'nv12', '-video_size', `${padded}x${height}`, '-framerate', `${fps.num}/${fps.den}`, ...BT709, '-i', 'pipe:0',
       ...(padded === width ? [] : ['-vf', `crop=${width}:${height}:0:0`]),
-      '-c:v', encoder, ...QUALITY[encoder](qp), '-g', `${gop}`, '-pix_fmt', encoder.startsWith('lib') ? 'yuv420p' : 'nv12', ...BT709, path,
+      '-c:v', encoder, ...(codecOf(encoder) === 'hevc' ? ['-tag:v', 'hvc1'] : []), ...QUALITY[encoder](qp), '-g', `${gop}`, '-pix_fmt', encoder.startsWith('lib') ? 'yuv420p' : 'nv12', ...BT709, path,
     ]; // prettier-ignore
     const child = spawn(FFMPEG, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
     const part = { child, closed: once(child, 'close'), from, frames: 0, path, stderr: '' };
@@ -150,16 +161,42 @@ export class FfmpegSink {
    * @param {{ from: number }} run
    */
   abandon(worker, { from }) {
-    this.#open.get(worker)?.child.kill();
-    this.#open.delete(worker);
+    this.#kill(worker);
     return from;
+  }
+
+  /** @param {number} frame */
+  #partWith(frame) {
+    return this.#parts.find(({ from, frames }) => frame >= from && frame < from + frames);
+  }
+
+  /**
+   * Whether the part with this frame is complete.
+   * @param {number} frame
+   */
+  has(frame) {
+    return this.#partWith(frame) !== undefined;
+  }
+
+  /**
+   * The frame as a player gets it, in I420.
+   * @param {number} frame
+   */
+  async excerpt(frame) {
+    const part = this.#partWith(frame);
+    if (!part) throw new Error('Nothing has been encoded');
+    const { fps } = this.options;
+    const seconds = ((frame - part.from - 0.5) * fps.den) / fps.num; // halfway from the frame before, where rounding does no harm
+    return {
+      picture: await run(['-ss', Math.max(0, seconds).toFixed(6), '-i', part.path, '-frames:v', '1', '-pix_fmt', 'yuv420p', '-f', 'rawvideo', 'pipe:1']),
+    };
   }
 
   /**
    * Joins the parts, adds the sound and returns the size of the file.
-   * @param {{ audio: string | null, seconds: number, bitrate: number }} options
+   * @param {{ audio: string | null, from: number, seconds: number, bitrate: number }} options
    */
-  async finish({ audio, seconds, bitrate }) {
+  async finish({ audio, from, seconds, bitrate }) {
     const { out, folder, fps } = this.options;
     const list = join(folder, 'list.txt');
     this.#parts.sort((a, b) => a.from - b.from);
@@ -169,13 +206,22 @@ export class FfmpegSink {
     await writeFile(list, this.#parts.map(entry).join(''));
     const joined = join(folder, 'video.mp4');
     await run(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', joined]);
-    if (audio) await addAudio({ video: joined, audio, out, seconds, bitrate });
+    if (audio) await addAudio({ video: joined, audio, out, from, seconds, bitrate });
     else await rename(joined, out);
     return (await stat(out)).size;
   }
 
+  /**
+   * Asked politely, ffmpeg would first wait for the frame it is reading, which never comes.
+   * @param {number} worker
+   */
+  #kill(worker) {
+    this.#open.get(worker)?.child.kill('SIGKILL');
+    this.#open.delete(worker);
+  }
+
   async close() {
-    for (const { child } of this.#open.values()) child.kill();
+    for (const worker of [...this.#open.keys()]) this.#kill(worker);
     await rm(this.options.folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }

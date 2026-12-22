@@ -15,6 +15,8 @@
   const RAW = 2;
   const STILL = 3;
   const READY_POLL_MS = 10;
+  // After this time, the renderer hears what the page is still missing.
+  const PATIENCE_MS = 5000;
   // Frames handed to the encoder and not yet encoded. Enough to keep it busy, few enough to spare video memory.
   const ENCODER_DEPTH = 4;
   // An encoder that has said nothing for this long is holding frames back and has to be flushed.
@@ -241,7 +243,8 @@
     if (config.seek) {
       try {
         const found = (0, eval)(config.seek);
-        return typeof found === 'function' ? found : null;
+        // Called through the expression, or a method such as `film.drawAt` would lose its `this`.
+        return typeof found === 'function' ? (0, eval)(`(seconds, frame) => (${config.seek})(seconds, frame)`) : null;
       } catch {
         return null;
       }
@@ -269,22 +272,24 @@
 
   /** The page is ready once `window.ready`, if it has one, is truthy or resolved, and there is a seek function. */
   async function waitUntilReady() {
-    const late = (what) => new Error(`The page was not ready after ${config.loadTimeout / 1000} s: ${what}`);
+    let missing;
+    const late = () => new Error(`The page was not ready after ${config.loadTimeout / 1000} s: ${missing}`);
+    const patience = setTimeout(() => tell({ type: 'waiting', message: missing }), PATIENCE_MS);
     const deadline = machine.now() + config.loadTimeout;
     for (;;) {
       const { ready } = window;
       if (isPromise(ready)) {
-        const timeout = new Promise((_, fail) => setTimeout(() => fail(late('window.ready is still pending')), config.loadTimeout));
-        await Promise.race([ready, timeout]);
+        missing = 'window.ready is still pending';
+        await Promise.race([ready, new Promise((_, fail) => setTimeout(() => fail(late()), config.loadTimeout))]);
       }
       seek = findSeek(); // only now: the page may have put the real one in place while it was getting ready
       const pending = ready !== undefined && !ready;
-      if (seek && !pending) return;
-      if (machine.now() > deadline) {
-        if (seek) throw late('window.ready is still false');
-        if (config.loop) throw late('it does not call requestAnimationFrame()');
-        throw late(config.seek ? `${config.seek} is not a function` : 'no seek function. Define window.seek = (seconds) => { draw }, or pass --seek or --loop.');
-      }
+      if (seek && !pending) return clearTimeout(patience);
+      if (seek) missing = 'window.ready is still false';
+      else if (config.loop) missing = 'it does not call requestAnimationFrame()';
+      else
+        missing = config.seek ? `${config.seek} is not a function` : 'no seek function. Define window.seek = (seconds) => { draw }, or pass --seek or --loop.';
+      if (machine.now() > deadline) throw late();
       await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
     }
   }
@@ -301,7 +306,7 @@
     loading = false;
     seeking = resting = true;
     try {
-      const result = seek(seconds, frame);
+      const result = seek(seconds, Math.round(frame)); // a still may lie between two frames
       if (isPromise(result)) {
         resting = Boolean(config.loop); // a seek function may be waiting for an animation frame
         if (callbacks.size) wakeLoop();
@@ -338,7 +343,10 @@
         out vec4 color;
         vec3 at(int x, int y) { return texelFetch(source, clamp(ivec2(x, y), ivec2(0), textureSize(source, 0) - 1), 0).rgb; }`;
       const program = gl.createProgram();
-      for (const [type, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, header + fragment]]) {
+      for (const [type, text] of [
+        [gl.VERTEX_SHADER, vertex],
+        [gl.FRAGMENT_SHADER, header + fragment],
+      ]) {
         const shader = gl.createShader(type);
         gl.shaderSource(shader, text);
         gl.compileShader(shader);
@@ -367,11 +375,15 @@
    */
   class Squeezer extends CanvasPass {
     constructor(width, height) {
-      super(new OffscreenCanvas(width, height), { alpha: false }, `
+      super(
+        new OffscreenCanvas(width, height),
+        { alpha: false },
+        `
         void main() {
           int top = textureSize(source, 0).y - 1;
           color = vec4((16.0 + 219.0 * at(int(gl_FragCoord.x), top - int(gl_FragCoord.y))) / 255.0, 1.0);
-        }`);
+        }`,
+      );
     }
   }
   let squeezer = null;
@@ -379,21 +391,29 @@
   // ---------- hardware encoder in the browser ----------
 
   // Smallest level that allows the frame size and rate: [level, macroblocks per frame, macroblocks per second]
+  // prettier-ignore
   const H264_LEVELS = [[31, 3600, 108000], [32, 5120, 216000], [40, 8192, 245760], [42, 8704, 522240], [50, 22080, 589824], [51, 36864, 983040],
     [52, 36864, 2073600], [60, 139264, 4177920], [61, 139264, 8355840], [62, 139264, 16711680]];
   // [level x 30, luma samples per frame, luma samples per second]
+  // prettier-ignore
   const HEVC_LEVELS = [[93, 983040, 33177600], [120, 2228224, 66846720], [123, 2228224, 133693440], [150, 8912896, 267386880],
     [153, 8912896, 534773760], [156, 8912896, 1069547520], [180, 35651584, 1069547520], [183, 35651584, 2139095040], [186, 35651584, 4278190080]];
 
   function encoderConfig({ width, height }) {
     const fps = config.fps.num / config.fps.den;
     const pick = (levels, size) => (levels.find(([, frame, second]) => size <= frame && size * fps <= second) ?? levels.at(-1))[0];
-    const codec = config.codec === 'hevc'
-      ? `hvc1.1.6.L${pick(HEVC_LEVELS, width * height)}.B0`
-      : `avc1.6400${pick(H264_LEVELS, Math.ceil(width / 16) * Math.ceil(height / 16)).toString(16)}`;
+    const codec =
+      config.codec === 'hevc'
+        ? `hvc1.1.6.L${pick(HEVC_LEVELS, width * height)}.B0`
+        : `avc1.6400${pick(H264_LEVELS, Math.ceil(width / 16) * Math.ceil(height / 16)).toString(16)}`;
     return {
-      codec, width, height, framerate: fps,
-      hardwareAcceleration: 'prefer-hardware', bitrateMode: 'quantizer', latencyMode: 'quality',
+      codec,
+      width,
+      height,
+      framerate: fps,
+      hardwareAcceleration: 'prefer-hardware',
+      bitrateMode: 'quantizer',
+      latencyMode: 'quality',
       ...(config.codec === 'hevc' ? { hevc: { format: 'hevc' } } : { avc: { format: 'avc' } }),
     };
   }
@@ -593,9 +613,7 @@
   async function still({ seconds, mime: type, quality }) {
     await draw((seconds * config.fps.num) / config.fps.den);
     canvas = findCanvas();
-    const blob = canvas.convertToBlob
-      ? await canvas.convertToBlob({ type, quality })
-      : await new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+    const blob = canvas.convertToBlob ? await canvas.convertToBlob({ type, quality }) : await new Promise((resolve) => canvas.toBlob(resolve, type, quality));
     const bytes = packet(STILL, 0, 0, blob.size);
     bytes.set(new Uint8Array(await blob.arrayBuffer()), HEADER);
     socket.send(bytes);
@@ -622,12 +640,9 @@
     return context.getImageData(0, 0, width, height).data;
   }
 
-  /**
-   * Decodes part of a group of the finished video and measures its last frame against a fresh drawing of that frame.
-   * Compares in YUV, where averages are not bent by colours that do not fit into RGB.
-   */
-  async function verify({ frame, codec, description, chunks }) {
-    const picture = await new Promise((resolve, reject) => {
+  /** Decodes part of a group of the finished video and returns its last frame. */
+  function decode({ codec, description, chunks }) {
+    return new Promise((resolve, reject) => {
       let last = null;
       const decoder = new VideoDecoder({
         output(decoded) {
@@ -644,7 +659,14 @@
         resolve(last);
       }, reject);
     });
-    const { bytes, planes } = await readYuv(picture);
+  }
+
+  /**
+   * Measures a frame of the finished video, encoded or already decoded, against a fresh drawing of that frame. Compares in
+   * YUV, where averages are not bent by colours that do not fit into RGB.
+   */
+  async function verify({ frame, picture, ...encoded }) {
+    const { bytes, planes } = picture ? i420(fromBase64(picture)) : await readYuv(await decode(encoded));
     await draw(frame);
     canvas = findCanvas();
     const { width, height } = canvas;
@@ -678,7 +700,10 @@
     const worst = blocks.indexOf(blocks.reduce((a, b) => Math.max(a, b)));
     tell({
       type: 'verified',
-      psnr: decibels(blocks.reduce((a, b) => a + b), count),
+      psnr: decibels(
+        blocks.reduce((a, b) => a + b),
+        count,
+      ),
       worst: { psnr: decibels(blocks[worst], BLOCK * BLOCK), x: (worst % across) * BLOCK, y: Math.floor(worst / across) * BLOCK },
       shift: Math.max(...averages.map((average, k) => Math.abs(average - wanted[k]))),
     });
@@ -690,6 +715,20 @@
     return [16 + (219 / 255) * l, 128 + (224 / 255 / 1.8556) * (b - l), 128 + (224 / 255 / 1.5748) * (r - l)];
   }
 
+  /** Where to find Y, U and V in a picture of the size of the canvas that ffmpeg has decoded. */
+  function i420(bytes) {
+    const { width, height } = canvas;
+    const size = width * height;
+    return {
+      bytes,
+      planes: [
+        { offset: 0, stride: width, step: 1 },
+        { offset: size, stride: width / 2, step: 1 },
+        { offset: size * 1.25, stride: width / 2, step: 1 },
+      ],
+    };
+  }
+
   /** Copies a decoded picture out of the browser: its bytes, and where to find Y, U and V in them. */
   async function readYuv(picture) {
     const { format } = picture;
@@ -699,7 +738,14 @@
     picture.close();
     const [y, u, v = { offset: u.offset + 1, stride: u.stride }] = layout;
     const step = format === 'NV12' ? 2 : 1;
-    return { bytes, planes: [{ ...y, step: 1 }, { ...u, step }, { ...v, step }] };
+    return {
+      bytes,
+      planes: [
+        { ...y, step: 1 },
+        { ...u, step },
+        { ...v, step },
+      ],
+    };
   }
 
   // ---------- does the encoder get the colours right? ----------
@@ -772,7 +818,12 @@
     return worst;
   }
 
-  const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  function fromBase64(text) {
+    const characters = atob(text);
+    const bytes = new Uint8Array(characters.length);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = characters.charCodeAt(i);
+    return bytes;
+  }
 
   /** Runs a command and turns an exception into a message. A page's own error is final, it would only repeat. */
   function attempt(work) {
@@ -818,7 +869,8 @@
     const frames = seconds ? Math.max(0, (seconds * config.fps.num) / config.fps.den - (config.duration ? 0 : config.base)) : 0;
     await draw(Math.floor((config.share * frames) / config.gop) * config.gop, true);
     canvas = findCanvas();
-    if (canvas.width % 2 || canvas.height % 2) throw new Error(`The canvas is ${canvas.width}x${canvas.height}. Video needs an even width and height.`);
+    if (!config.pictures && (canvas.width % 2 || canvas.height % 2))
+      throw new Error(`The canvas is ${canvas.width}x${canvas.height}. Video needs an even width and height.`);
     if (!config.raw && (canvas.width !== innerWidth || canvas.height !== innerHeight || encoder.state !== 'configured')) {
       const { supported } = await VideoEncoder.isConfigSupported(encoderConfig(canvas)).catch(() => ({ supported: false }));
       config.raw = !supported;

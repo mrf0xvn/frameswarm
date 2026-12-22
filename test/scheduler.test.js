@@ -75,7 +75,10 @@ test('every frame is rendered exactly once, whatever the speeds', () => {
     const total = 1 + Math.floor(next() * 3000);
     const gop = 1 + Math.floor(next() * 90);
     const { delivered } = play({ total, workers: speeds.length, gop, speeds, longest: next() < 0.5 ? undefined : gop * (1 + Math.floor(next() * 5)) });
-    assert.ok(delivered.every((count) => count === 1), `round ${round}: ${JSON.stringify({ total, gop, speeds })}`);
+    assert.ok(
+      delivered.every((count) => count === 1),
+      `round ${round}: ${JSON.stringify({ total, gop, speeds })}`,
+    );
   }
 });
 
@@ -85,7 +88,10 @@ test('nothing is lost when workers die', () => {
     const speeds = Array.from({ length: 1 + Math.floor(next() * 6) }, () => 1 + Math.floor(next() * 9));
     let deaths = 5;
     const { delivered } = play({ total: 1 + Math.floor(next() * 2000), workers: speeds.length, gop: 60, speeds, dies: () => next() < 0.02 && deaths-- > 0 });
-    assert.ok(delivered.every((count) => count === 1), `round ${round}`);
+    assert.ok(
+      delivered.every((count) => count === 1),
+      `round ${round}`,
+    );
   }
 });
 

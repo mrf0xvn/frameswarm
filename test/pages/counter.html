@@ -42,12 +42,15 @@
       }
     };
     if (query.has('crash')) {
-      // The browser that takes over starts shortly before this frame, and gets past it.
+      // Asks the test whether to crash, because only the test knows whether another browser has done so already.
       const steady = draw;
-      let drawn = 0;
       draw = (seconds, frame) => {
         steady(seconds, frame);
-        if (++drawn > 60 && frame === Number(query.get('crash'))) canvas.dispatchEvent(new WebGLContextEvent('webglcontextlost')); // what the browser does when the driver gives up
+        if (frame !== 90) return;
+        const request = new XMLHttpRequest();
+        request.open('GET', query.get('crash'), false);
+        request.send();
+        if (request.responseText === 'yes') canvas.dispatchEvent(new WebGLContextEvent('webglcontextlost')); // as when the driver gives up
       };
     }
   }
@@ -108,6 +111,16 @@
     };
   }
 
+  if (query.has('odd')) canvas.width = 321;
+  if (query.has('talks')) {
+    console.warn('loading');
+    const steady = draw;
+    draw = (seconds, frame) => {
+      steady(seconds, frame);
+      if (frame === 5 || frame === 95) console.warn(`frame ${frame}`);
+    };
+  }
+
   const later = (work) => new Promise((resolve) => setTimeout(() => resolve(work()), 1));
   if (query.has('throws')) {
     draw = (_, frame) => {
@@ -117,7 +130,14 @@
   window.duration = Number(query.get('duration') ?? 10);
   if (via === 'returned') window.frame = (seconds) => (draw(seconds, Math.round(seconds * 30)), canvas.toDataURL('image/png'));
   else if (via === 'async') window.seek = (seconds, frame) => later(() => draw(seconds, frame));
-  else if (via === 'expression') window.film = { show: draw };
+  else if (via === 'expression') {
+    window.film = {
+      draw,
+      show(...moment) {
+        this.draw(...moment);
+      },
+    };
+  }
   else if (via === 'deferred') {
     // seek() only sets the time. The page draws in a loop of its own, and seek() waits for that.
     let moment = [0, 0];

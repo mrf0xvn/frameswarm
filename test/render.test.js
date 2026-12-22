@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -26,9 +27,13 @@ const hasChrome = (() => {
 /** Decodes a video with ffmpeg and reads the number in every frame. */
 function numbers(file) {
   const filter = 'crop=320:160:0:40,scale=8:2:flags=area,format=gray';
-  const { stdout, stderr } = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', filter, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], { maxBuffer: 1 << 30 });
+  const { stdout, stderr } = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', filter, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], {
+    maxBuffer: 1 << 30,
+  });
   assert.equal(stderr.toString(), '');
-  return Array.from({ length: stdout.length / 16 }, (_, i) => stdout.subarray(i * 16, i * 16 + 16).reduce((sum, value, bit) => sum + (value > 128 ? 2 ** bit : 0), 0));
+  return Array.from({ length: stdout.length / 16 }, (_, i) =>
+    stdout.subarray(i * 16, i * 16 + 16).reduce((sum, value, bit) => sum + (value > 128 ? 2 ** bit : 0), 0),
+  );
 }
 
 /** Mean of the luma samples of the first frame, 16 for black to 235 for white. */
@@ -39,15 +44,24 @@ function luma(file) {
 
 const RATE = 48000;
 
-/** A mono WAV file of silence with single loud samples at the given positions. */
-function clicks(seconds, positions) {
-  const data = Buffer.alloc(seconds * RATE * 2);
-  for (const position of positions) data.writeInt16LE(30000, position * 2);
+/** A WAV file of silence with single loud samples at the given positions. With several channels, they are in the third, the centre. */
+function clicks(seconds, positions, channels = 1) {
+  const block = channels * 2;
+  const data = Buffer.alloc(seconds * RATE * block);
+  for (const position of positions) data.writeInt16LE(30000, position * block + (channels > 1 ? 4 : 0));
   const header = Buffer.alloc(44);
   header.write('RIFF', 0);
   header.writeUInt32LE(36 + data.length, 4);
   header.write('WAVEfmt ', 8);
-  [[16, 16, 4], [1, 20, 2], [1, 22, 2], [RATE, 24, 4], [RATE * 2, 28, 4], [2, 32, 2], [16, 34, 2]].forEach(([value, at, size]) => header.writeUIntLE(value, at, size));
+  [
+    [16, 16, 4],
+    [1, 20, 2],
+    [channels, 22, 2],
+    [RATE, 24, 4],
+    [RATE * block, 28, 4],
+    [block, 32, 2],
+    [16, 34, 2],
+  ].forEach(([value, at, size]) => header.writeUIntLE(value, at, size));
   header.write('data', 36);
   header.writeUInt32LE(data.length, 40);
   return Buffer.concat([header, data]);
@@ -69,8 +83,15 @@ function heard(file) {
 /** Presentation times of the frames in microseconds. */
 function times(file) {
   const { stdout } = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', file]);
-  return stdout.toString().trim().split(/\s+/).map((line) => Math.round(parseFloat(line) * 1e6));
+  return stdout
+    .toString()
+    .trim()
+    .split(/\s+/)
+    .map((line) => Math.round(parseFloat(line) * 1e6));
 }
+
+/** The browser's own encoder where there is one, and the way through ffmpeg. */
+const encoders = hasFfmpeg ? ['auto', 'libx264'] : ['auto'];
 
 const upTo = (count, first = 0) => Array.from({ length: count }, (_, i) => first + i);
 
@@ -86,12 +107,14 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
   const check = (first, count) => hasFfmpeg && assert.deepEqual(numbers(out), upTo(count, first));
 
   test('all frames, in order, from several browsers that steal from each other', async () => {
-    const result = await render({ page: page('duration=30'), out, size, angle, workers: 4, gop: 10, verify: 12, ...quiet });
-    assert.equal(result.frames, 900);
-    check(0, 900);
-    if (!result.verified.length) return; // encoded by ffmpeg
-    assert.equal(result.verified.length, 12);
-    for (const { frame, psnr, same, shift } of result.verified) assert.ok(same && psnr > 35 && shift < 1.5, `frame ${frame}: ${psnr} dB, shift ${shift}`);
+    for (const encoder of encoders) {
+      const result = await render({ page: page('duration=30'), out, size, angle, workers: 4, gop: 10, verify: 12, encoder, ...quiet });
+      assert.equal(result.frames, 900);
+      check(0, 900);
+      assert.equal(result.verified.length, 12);
+      for (const { frame, psnr, same, shift } of result.verified)
+        assert.ok(same && psnr > 35 && shift < 1.5, `${encoder}, frame ${frame}: ${psnr} dB, shift ${shift}`);
+    }
   });
 
   test('a piece from the middle, at a broken frame rate', async () => {
@@ -102,11 +125,19 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
 
   test('frames lost with a dying browser are rendered again', async () => {
     const log = [];
-    const options = { page: page('via=webgl&crash=90&duration=8'), out, size, angle, workers: 2, gop: 20 };
+    let asked = 0;
+    const server = createServer((_, response) => response.setHeader('Access-Control-Allow-Origin', '*').end(asked++ ? 'no' : 'yes'));
+    await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
+    const options = { page: page(`via=webgl&duration=8&crash=http://127.0.0.1:${server.address().port}`), out, size, angle, workers: 2, gop: 20 };
     const result = await render({ ...options, onlog: (level, text) => log.push(`${level}: ${text}`) });
+    server.close();
+    assert.equal(asked, 2, 'the frame was drawn again');
     assert.equal(result.frames, 240);
     check(0, 240);
-    assert.ok(log.some((line) => /^warning: WebGL context lost/.test(line)), log.join('\n'));
+    assert.ok(
+      log.some((line) => /^warning: WebGL context lost/.test(line)),
+      log.join('\n'),
+    );
   });
 
   for (const via of ['returned', 'offscreen', 'webgl', 'async&slow', 'deferred']) {
@@ -134,7 +165,10 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     const log = [];
     await render({ page: page('probe&duration=1'), out, size, angle, workers: 1, onlog: (level, text) => log.push(`${level}: ${text}`) });
     check(0, 30);
-    assert.deepEqual(log.filter((line) => /lost/.test(line)), []);
+    assert.deepEqual(
+      log.filter((line) => /lost/.test(line)),
+      [],
+    );
   });
 
   test('a page where every frame builds on the one before', async () => {
@@ -144,8 +178,13 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
       const shown = numbers(out);
       assert.deepEqual(shown, upTo(90, shown[0]), 'one step for every frame');
     }
-    const { verified } = await render({ ...options, workers: 3, gop: 10, verify: 5 });
-    if (verified.length) assert.ok(verified.some(({ same }) => !same), 'several browsers cannot do this, and it is noticed');
+    for (const encoder of encoders) {
+      const { verified } = await render({ ...options, workers: 3, gop: 10, verify: 5, encoder });
+      assert.ok(
+        verified.some(({ same }) => !same),
+        `several browsers cannot do this, and it is noticed (${encoder})`,
+      );
+    }
   });
 
   test('check finds frames that depend on the ones before', async () => {
@@ -164,6 +203,34 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     check(0, 30);
   });
 
+  test('strong compression is not taken for a wrong picture', async () => {
+    for (const encoder of encoders) {
+      const { verified } = await render({ page: page('duration=1'), out, size, angle, workers: 1, verify: 5, qp: 46, encoder, ...quiet });
+      assert.deepEqual(
+        verified.map(({ frame, same }) => [frame, same]),
+        [3, 9, 15, 21, 27].map((frame) => [frame, true]),
+        encoder,
+      );
+    }
+  });
+
+  test('a render can be stopped, and leaves nothing behind', async () => {
+    const stopped = join(folder, 'stopped');
+    for (const encoder of encoders) {
+      const stopping = new AbortController();
+      const options = { page: page('duration=30'), out: join(stopped, 'out.mp4'), size, angle, workers: 2, encoder, signal: stopping.signal, ...quiet };
+      await assert.rejects(render({ ...options, onprogress: () => stopping.abort(new Error('enough')) }), /^Error: enough$/);
+      assert.deepEqual(await readdir(stopped), [], encoder);
+    }
+    await rm(stopped, { recursive: true });
+  });
+
+  test('every browser is heard, but nothing twice', async () => {
+    const log = [];
+    await render({ page: page('talks&duration=4'), out, size, angle, workers: 2, verify: 0, onlog: (level, text) => log.push(text) });
+    assert.deepEqual(log.filter((text) => /^(loading|frame)/.test(text)).sort(), ['frame 5', 'frame 95', 'loading']);
+  });
+
   test('a see-through canvas is shown on black', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
     for (const encoder of ['auto', 'libx264']) {
       await render({ page: page('via=half&duration=0.2'), out, size, angle, workers: 1, encoder, ...quiet });
@@ -175,23 +242,52 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     const result = await render({ page: page('duration=5'), out, size, angle, workers: 3, gop: 7, fps: 29.97, encoder: 'libx264', ...quiet });
     assert.equal(result.encoder, 'libx264');
     check(0, 150);
-    assert.deepEqual(times(out), upTo(150).map((frame) => Math.round((frame * 1001e6) / 30000)), 'the joints do not show in the timing');
+    assert.deepEqual(
+      times(out),
+      upTo(150).map((frame) => Math.round((frame * 1001e6) / 30000)),
+      'the joints do not show in the timing',
+    );
     assert.deepEqual(await readdir(folder), ['out.mp4'], 'nothing is left behind');
   });
 
   test('sound is in step with the picture to the sample, and does not change its length', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
     const audio = join(folder, 'clicks.wav');
-    const expected = [12345, 60000, 100001, 190000];
-    for (const [seconds, encoder] of [[4, 'auto'], [9, 'auto'], [2, 'auto'], [4, 'libx264'], [2, 'libx264']]) {
-      await writeFile(audio, clicks(seconds, expected.filter((position) => position < seconds * RATE)));
-      await render({ page: page('duration=4'), out, size, angle, workers: 2, gop: 20, audio, encoder, ...quiet });
+    const positions = [100, 60000, 100001, 190000];
+    const cases = [
+      { seconds: 4 },
+      { seconds: 9 },
+      { seconds: 2 },
+      { seconds: 4, from: 1 },
+      { seconds: 4, channels: 6 }, // surround sound with something in the centre only, where films have their speech
+      { seconds: 4, encoder: 'libx264' },
+      { seconds: 2, encoder: 'libx264' },
+      { seconds: 4, encoder: 'libx264', from: 1 },
+    ];
+    for (const { seconds, from = 0, channels, encoder = 'auto' } of cases) {
+      const name = JSON.stringify({ seconds, from, channels, encoder });
+      await writeFile(
+        audio,
+        clicks(
+          seconds,
+          positions.filter((position) => position < seconds * RATE),
+          channels,
+        ),
+      );
+      await render({ page: page('duration=4'), out, size, angle, workers: 2, gop: 20, audio, from, encoder, ...quiet });
       const { peaks, length } = heard(out);
-      const inside = expected.filter((position) => position < Math.min(4, seconds) * RATE);
-      assert.equal(peaks.length, inside.length, `${seconds} s of sound, ${encoder}`);
-      peaks.forEach((peak, i) => assert.ok(Math.abs(peak - inside[i]) <= 1, `${encoder}: a click at ${inside[i]} is heard at ${peak}`));
-      assert.ok(length <= 4 * RATE + 1024, 'the sound ends with the picture');
-      check(0, 120);
-      assert.deepEqual(times(out), upTo(120).map((frame) => Math.round((frame * 1e6) / 30)), 'evenly spaced frames');
+      const expected = positions
+        .filter((position) => position >= from * RATE && position < Math.min(4, seconds) * RATE)
+        .map((position) => position - from * RATE);
+      assert.equal(peaks.length, expected.length, name);
+      peaks.forEach((peak, i) => assert.ok(Math.abs(peak - expected[i]) <= 1, `${name}: a click at ${expected[i]} is heard at ${peak}`));
+      assert.ok(length <= (4 - from) * RATE + 1024, `${name}: the sound ends with the picture`);
+      const frames = (4 - from) * 30;
+      check(from * 30, frames);
+      assert.deepEqual(
+        times(out),
+        upTo(frames).map((frame) => Math.round((frame * 1e6) / 30)),
+        'evenly spaced frames',
+      );
     }
     await rm(audio);
   });
@@ -203,11 +299,14 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     await assert.rejects(attempt({ page: page('via=nothing'), timeout: 1 }), /no seek function/);
     await assert.rejects(attempt({ page: 'no-such-page.html' }), /No such page/);
     await assert.rejects(attempt({ page: page(), audio: 'no-such-file.wav' }), /No such sound file/);
+    await assert.rejects(attempt({ page: page(), chrome: join(folder, 'no-such-browser') }), /^Error: No browser at/);
+    await assert.rejects(attempt({ page: page(), codec: 'hevc', encoder: 'libx264' }), /libx264 does not make hevc/);
+    await assert.rejects(attempt({ page: page('odd') }), /321x240\. Video needs an even width/);
     assert.ok(!existsSync(out));
   });
 
   test('stills', async () => {
-    const files = await stills({ page: page(), times: [0.5, 1, 2.25], out: join(folder, 'stills'), size, angle, ...quiet });
+    const files = await stills({ page: page('odd'), times: [0.5, 1, 2.25], out: join(folder, 'stills'), size, angle, ...quiet });
     assert.equal(files.length, 3);
     for (const file of files) assert.equal((await readFile(file)).toString('latin1', 1, 4), 'PNG');
   });

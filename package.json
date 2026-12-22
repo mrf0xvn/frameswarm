@@ -1,16 +1,20 @@
 {
   "name": "frameswarm",
   "version": "0.1.0",
-  "description": "Render canvas and WebGL animations to MP4 as fast as the GPU can go: a swarm of the Chrome you already have, each encoding on the GPU. No Electron, no native addon, no ffmpeg.",
+  "description": "Turns canvas and WebGL pages into MP4 files, 20 to 30 times as fast as a screenshot loop.",
   "type": "module",
   "license": "AGPL-3.0-only",
   "keywords": [
     "canvas",
     "webgl",
+    "webgpu",
     "three.js",
+    "pixijs",
+    "p5.js",
     "mp4",
     "video",
     "render",
+    "renderer",
     "webcodecs",
     "nvenc",
     "headless-chrome",
@@ -24,25 +28,26 @@
   },
   "exports": {
     ".": {
-      "types": "./types/index.d.ts",
+      "types": "./src/index.d.ts",
       "default": "./src/index.js"
     }
   },
   "files": [
     "bin",
     "src",
-    "types",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE.md"
   ],
   "scripts": {
-    "check": "tsc -p tsconfig.json",
-    "types": "tsc -p tsconfig.json --noEmit false --declaration --emitDeclarationOnly --outDir types",
+    "check": "prettier --check . && tsc -p tsconfig.json",
+    "format": "prettier --write .",
     "test": "node --test",
-    "prepublishOnly": "npm run check && npm run types && npm test"
+    "prepublishOnly": "npm run check && npm test"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "prettier": "^3.10.3",
     "typescript": "^5.8.0"
   },
   "author": "mrf0xvn",
@@ -51,5 +56,9 @@
     "url": "git+https://github.com/mrf0xvn/frameswarm.git"
   },
   "homepage": "https://github.com/mrf0xvn/frameswarm#readme",
-  "bugs": "https://github.com/mrf0xvn/frameswarm/issues"
+  "bugs": "https://github.com/mrf0xvn/frameswarm/issues",
+  "prettier": {
+    "singleQuote": true,
+    "printWidth": 160
+  }
 }

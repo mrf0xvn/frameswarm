@@ -20,18 +20,16 @@ const PROBE = `(async () => {
   };
 })()`;
 
-/**
- * What this machine can do. The output belongs in every bug report.
- * @param {{ chrome?: string, angle?: string, chromeArgs?: string[] }} [options]
- */
-export async function doctor({ chrome = findChrome(), angle, chromeArgs: args } = {}) {
+/** @type {typeof import('./index.js').doctor} */
+export async function doctor({ chrome: executable, angle, chromeArgs: args } = {}) {
+  const chrome = findChrome(executable);
   const server = await startServer({ root: null, onsocket: (_, socket) => socket.close() });
   try {
     const { product, ...abilities } = await inEmptyPage({ url: server.blank, chrome, angle, args }, async (page, browser) => ({
       product: (await browser.cdp.send('Browser.getVersion')).product,
       ...(await page.evaluate(PROBE)),
     }));
-    const ffmpeg = (await hasFfmpeg()) ? await pickEncoder('h264') : null;
+    const ffmpeg = (await hasFfmpeg()) ? await pickEncoder('h264').catch(() => null) : null;
     return { node: process.version, system: `${process.platform} ${process.arch}`, chrome, browser: product, ...abilities, ffmpeg, profiles: cacheRoot() };
   } finally {
     server.close();

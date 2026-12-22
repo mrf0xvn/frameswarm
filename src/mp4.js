@@ -210,6 +210,7 @@ function mediaHeader(size) {
 function track(t) {
   const [width, height] = t.size ?? [0, 0];
   const isVideo = t.size !== undefined;
+  // prettier-ignore
   const header = full('tkhd', 0, 3, u32(0, 0, t.id, 0, t.duration, 0, 0), u16(0, isVideo ? 0 : 1, isVideo ? 0 : 0x100, 0), MATRIX, u32(width * 65536, height * 65536));
   const undetermined = 0x55c4; // language "und"
   const media = box(

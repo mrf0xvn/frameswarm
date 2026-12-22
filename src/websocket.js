@@ -15,10 +15,10 @@ const PONG = 10;
  */
 export function acceptWebSocket(request, socket, head) {
   const key = request.headers['sec-websocket-key'];
-  const accept = createHash('sha1').update(key + GUID).digest('base64');
-  socket.write(
-    `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
-  );
+  const accept = createHash('sha1')
+    .update(key + GUID)
+    .digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
   return new WebSocketConnection(socket, head);
 }
 

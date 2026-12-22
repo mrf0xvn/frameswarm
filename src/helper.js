@@ -32,12 +32,12 @@ export async function inEmptyPage({ url, chrome: executable, angle, args }, work
 /**
  * Encodes a sound file to AAC. Returns null when the browser has no AAC encoder.
  * @param {Parameters<typeof inEmptyPage>[0]} options
- * @param {{ name: string, seconds: number, bitrate: number }} job `name` is served next to the empty page
+ * @param {{ name: string, from: number, seconds: number, bitrate: number }} job `name` is served next to the empty page
  * @returns {Promise<import('./mp4.js').AudioTrack | null>}
  */
-export async function encodeAudio(options, { name, seconds, bitrate }) {
-  const job = JSON.stringify({ url: options.url + name, seconds, bitrate });
-  const track = await inEmptyPage(options, (page) => page.evaluate(`(${AUDIO.trim()})(${job})`));
+export async function encodeAudio(options, { name, from, seconds, bitrate }) {
+  const job = JSON.stringify({ url: options.url + name, from, seconds, bitrate });
+  const track = await inEmptyPage(options, (page) => page.evaluate(`${AUDIO}\nencodeAudio(${job})`));
   if (!track) return null;
   return {
     ...track,

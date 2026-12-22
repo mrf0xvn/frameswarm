@@ -12,31 +12,13 @@ const TOLERANCE = 3;
  */
 const NOTICEABLE = 64;
 
-/**
- * @typedef {object} Difference
- * @property {number} frame
- * @property {number} seconds
- * @property {number} difference the largest one in a colour channel, of 255
- * @property {{ left: number, top: number, right: number, bottom: number }} box around all of them, in pixels of the canvas
- */
-
-/**
- * Looks for frames that do not look the same every time. Draws a sample in two browsers: in one as in a video, each
- * frame after the one before it, and in the other out of order. Then compares the pictures. If one frame moves an
- * object and the others do not put it back, that shows up here.
- * @param {{
- *   page: string, frames?: number, fps?: number | string, duration?: number, root?: string, size?: { width: number, height: number },
- *   seek?: string, loop?: boolean, canvas?: string, timeout?: number, chrome?: string, angle?: string, chromeArgs?: string[],
- *   onlog?: (level: string, text: string) => void,
- * }} options `frames` is the size of the sample, 100 by default
- * @returns {Promise<{ frames: number, different: Difference[] }>}
- */
+/** @type {typeof import('./index.js').check} */
 export async function check({ page, frames = 100, fps: rate = 30, duration, timeout = 120, onlog = () => {}, ...options }) {
   const { root, size = { width: 1920, height: 1080 }, seek, loop, canvas, chrome, angle, chromeArgs } = options;
   const fps = parseFps(rate);
   const swarm = await Swarm.open({ page, root, size, timeout: timeout * 1000, chrome, angle, chromeArgs, log: onlog });
   try {
-    const runtime = { fps, gop: 1, qp: 0, codec: 'h264', seek, loop, canvas, base: 0, duration, raw: true };
+    const runtime = { fps, gop: 1, qp: 0, codec: 'h264', seek, loop, canvas, base: 0, duration, raw: true, pictures: true };
     const browsers = await Promise.all([0, 0.5].map((share, slot) => swarm.launch({ ...runtime, share }, slot)));
     const { info } = browsers[0];
     const total = countFrames(duration ?? info.duration, fps);
@@ -78,7 +60,7 @@ function shuffle(frames) {
  * @param {Buffer} one RGBA
  * @param {Buffer} other
  * @param {number} width
- * @returns {Pick<Difference, 'difference' | 'box'> | null}
+ * @returns {Pick<import('./index.js').Difference, 'difference' | 'box'> | null}
  */
 function compare(one, other, width) {
   let difference = 0;

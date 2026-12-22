@@ -32,6 +32,6 @@ function reduce(num, den) {
  * @param {Fps} fps
  */
 export function countFrames(seconds, { num, den }) {
-  if (!seconds || seconds <= 0) throw new Error('How long is the video? Set window.duration (seconds) in the page or pass a duration.');
+  if (!seconds || seconds <= 0) throw new Error('How long is the video? Set window.duration in the page, in seconds, or pass --duration.');
   return Math.ceil((seconds * num) / den - 1e-6);
 }
