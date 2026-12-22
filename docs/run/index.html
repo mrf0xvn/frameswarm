@@ -1,0 +1,79 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frameswarm: a render, recorded</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@500;600&display=block">
+<style>
+  body { margin: 0 }
+</style>
+<canvas width="1660" height="512"></canvas>
+<script type="module">
+  // The animation at the top of the README. It replays run.json: which of the six browsers delivered which frame, and when.
+  //   frameswarm stills docs/run/index.html --size 1660x512 --every 0.066667 --duration 15.4 -o pictures
+  const context = document.querySelector('canvas').getContext('2d');
+  const { frames, seconds: total, megabytes, at, by } = await (await fetch('run.json')).json();
+  await Promise.all(['500 38px Geist', '600 76px Geist'].map((font) => document.fonts.load(font)));
+
+  const dark = new URLSearchParams(location.search).get('theme') !== 'light';
+  const [paper, ink, quiet, empty] = dark ? ['#0d1117', '#f0f3f6', '#8b949e', '#1c222b'] : ['#ffffff', '#1b1f24', '#59636e', '#e9edf1'];
+  const colours = dark
+    ? ['#ffb224', '#f0558a', '#a77bf3', '#4f9cf9', '#2fc6a5', '#ff7a45']
+    : ['#f59f00', '#e0407a', '#8f5fe8', '#2f81f7', '#16a88a', '#f2622b'];
+
+  const COLUMNS = 101;
+  const PITCH = 16.4;
+  const SIZE = 12.4;
+  const TOP = 180;
+  const HOLD = 2.2;
+  const cells = at.map((time, i) => ({ time: time / 100, browser: Number(by[i]), x: 2 + (i % COLUMNS) * PITCH, y: TOP + Math.floor(i / COLUMNS) * PITCH }));
+  const inOrder = cells.map(({ time }) => time).sort((a, b) => a - b);
+  const count = (time) => {
+    let low = 0;
+    for (let high = inOrder.length; low < high; ) {
+      const middle = (low + high) >> 1;
+      if (inOrder[middle] <= time) low = middle + 1;
+      else high = middle;
+    }
+    return low === cells.length ? frames : low * 2;
+  };
+
+  const text = (string, x, y, font, colour, align = 'left') => {
+    Object.assign(context, { font: `${font} Geist, system-ui, sans-serif`, fillStyle: colour, textAlign: align });
+    context.fillText(string, x, y);
+  };
+  const cell = ({ x, y }, colour, grow = 0) => {
+    context.fillStyle = colour;
+    context.beginPath();
+    context.roundRect(x - grow, y - grow, SIZE + 2 * grow, SIZE + 2 * grow, 3.4);
+    context.fill();
+  };
+
+  window.duration = HOLD + total;
+  window.seek = (now) => {
+    // It begins with the finished video. That is what people see who have turned animations off.
+    const finished = now < HOLD;
+    const time = finished ? total : now - HOLD;
+    const done = count(time);
+    const pace = Math.round((count(time) - count(time - 1)) / Math.min(1, Math.max(time - inOrder[0], 0.05)));
+    context.fillStyle = paper;
+    context.fillRect(0, 0, 1660, 512);
+
+    text(done.toLocaleString('en'), 0, 64, '600 76px', ink);
+    const after = context.measureText(done.toLocaleString('en')).width + 20;
+    text(`of ${frames.toLocaleString('en')} frames`, after, 64, '500 38px', quiet);
+    if (done === 0) text('starting six browsers', 0, 126, '500 38px', ink);
+    else text(done === frames ? `video.mp4, ${megabytes} MB, with sound` : `${pace} frames per second`, 0, 126, '500 38px', quiet);
+    text(`${time.toFixed(1)} s`, 1658, 64, '600 76px', ink, 'right');
+    text('to render 2 min 15 s of film', 1658, 126, '500 38px', quiet, 'right');
+
+    for (const one of cells) if (one.time > time) cell(one, empty);
+    for (const one of cells) if (one.time <= time) cell(one, colours[one.browser]);
+    // The newest cells are still settling.
+    for (const one of cells) {
+      const age = time - one.time;
+      if (age < 0 || age > 0.35 || finished) continue;
+      context.globalAlpha = 1 - age / 0.35;
+      cell(one, dark ? '#ffffff' : '#1b1f24', 1.6);
+      context.globalAlpha = 1;
+    }
+  };
+</script>

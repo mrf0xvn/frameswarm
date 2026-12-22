@@ -1,171 +1,205 @@
-# frameswarm
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo-light.svg" alt="frameswarm" width="400">
+  </picture>
+</p>
 
-Renders a canvas or WebGL page to an MP4 as fast as the graphics card allows.
+<p align="center">
+  <strong>Turns canvas and WebGL pages into MP4 files,<br>20 to 30 times as fast as a screenshot loop.</strong>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0-b45309" alt="Licence: AGPL-3.0"></a>
+  <img src="https://img.shields.io/badge/node-20.11%20or%20newer-1f6feb" alt="Node 20.11 or newer">
+  <img src="https://img.shields.io/badge/npm%20dependencies-0-0f766e" alt="No npm dependencies">
+</p>
+
+<p align="center">
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#works-with">Works with</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="README.vi.md">Tiếng Việt</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/run-dark.webp">
+    <img src="docs/assets/run-light.webp" alt="A grid of squares that fills up in six places at once, each in its own colour. After 13.3 seconds, all 4,042 frames are there." width="830">
+  </picture>
+  <br>
+  <sub>A real render at its real speed: a film of 2 minutes and 15 seconds in 1080x1920. The screenshot script I used before took more than four minutes. Each square is two frames, each colour is one browser.</sub>
+</p>
+
+frameswarm is for people who make videos with code: three.js scenes, shaders, 2D canvas animations. You write a page that draws on a canvas, and frameswarm turns it into an MP4. It opens the page in several headless Chrome browsers at once. Each one draws a different part of the video and encodes it on the graphics card.
+
+Only the canvas is recorded. For pages made of HTML and CSS, use [another tool](#other-tools).
+
+- **20 to 30 times as fast as a screenshot loop** in one browser, [measured on my machine](#benchmarks). Each frame goes from the canvas straight into the hardware encoder and is encoded once.
+- **No jumps between the parts.** The page has its own clock, which follows the video. `performance.now()`, `Date`, `requestAnimationFrame` and `Math.random()` give the same values in every browser.
+- **It checks its own output.** frameswarm decodes a few frames of the finished file, by default one per browser, and compares them with the page. If one does not match, the command fails and names the frame and the place.
+- **A crash does not end the render.** If a browser or the graphics driver crashes, a new browser draws the missing frames.
+- **No npm dependencies.** It uses the Chrome or Edge you already have. There is no Electron and no native addon.
+
+## Benchmarks
+
+Seconds to render one minute of 1920x1080 video at 30 frames per second, including the start of the browsers. Shorter is better.
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-dark.svg">
+    <img src="docs/assets/benchmark-light.svg" alt="Light scene: frameswarm 6.2 s, seek2mp4 4.5 s, screenshot loop 128 s. Heavy scene: frameswarm 8.2 s, seek2mp4 7.6 s, screenshot loop 164 s. Scene with captions: frameswarm 7.8 s, seek2mp4 40.8 s, screenshot loop 236 s." width="640">
+  </picture>
+</p>
+
+[seek2mp4](https://github.com/TongDucThanhNam/seek2mp4) is the fastest other tool I found for pages like these. It is faster when everything is drawn with WebGL, because its native module uses NVIDIA's encoder directly. frameswarm is faster when a scene also uses 2D canvases, for example for faces, captions or gauges, because it avoids a slow step in Chrome. The screenshot loop is the usual home-made script: one browser, one screenshot per frame, piped into ffmpeg.
+
+Median of three runs with the default settings of each tool, on an RTX 3070 and a 22-core Xeon with Windows 10 and Chrome 159. The screenshot loop ran once. With fewer processor cores, frameswarm starts fewer browsers. [The pages, other settings, a finished film and the picture quality](docs/benchmarks.md)
+
+## Quick start
+
+You need Node 20.11 or newer, git, and Chrome or Edge. On Linux you also need ffmpeg.
+
+Save this as `scene.html`:
+
+```html
+<!doctype html>
+<canvas width="1920" height="1080"></canvas>
+<script>
+  const context = document.querySelector('canvas').getContext('2d');
+
+  window.duration = 5;
+  window.seek = (seconds) => {
+    context.fillStyle = '#0b1020';
+    context.fillRect(0, 0, 1920, 1080);
+    context.fillStyle = '#ffb224';
+    for (let i = 1; i <= 40; i++) {
+      const angle = seconds + i / 4;
+      context.fillRect(940 + 12 * i * Math.cos(angle), 520 + 12 * i * Math.sin(angle), 40, 40);
+    }
+  };
+</script>
+```
+
+Then render it:
 
 ```sh
 npx github:mrf0xvn/frameswarm scene.html -o video.mp4
 ```
 
-It opens several copies of the Chrome you already have. Each one draws a different part of the video and encodes its own frames. Where Chrome has a hardware encoder, the pictures stay on the GPU all the way, and nothing is encoded twice. There is no Electron, no bundled browser and no native addon to install.
-
-<img src="docs/three.png" alt="Three frames from examples/three.html: two strands of coloured boxes winding around each other above a dark blue floor" width="720">
-
-## How fast
-
-The test is a finished film made with three.js: 135 seconds, 4042 frames of 1080x1920 at 30 fps, 72 shots. The time runs from the command to the finished file.
-
-| | Time | Frames per second |
-| --- | ---: | ---: |
-| screenshot loop, one page | 272 s | 15 |
-| [seek2mp4](https://github.com/TongDucThanhNam/seek2mp4) 0.2.9, 10 workers | 39.5 s | 102 |
-| frameswarm, 6 browsers | 13.0 s | 310 |
-
-Median of three runs after a warm-up run; the screenshot loop ran once. RTX 3070, Xeon E5-2696 v4, Windows 10, Chrome 159, driver 621.47. frameswarm and seek2mp4 both made H.264 at quantizer 20 and added the soundtrack.
-
-The screenshot loop is how this film used to be made: `canvas.toDataURL()` for every frame, piped into ffmpeg. seek2mp4 is the fastest other tool I found that takes a page like this one. I tried it with 4 to 14 workers, and 10 were the fastest here. It also does things that frameswarm does not ([see below](#other-tools)).
-
-## What your page needs
-
-```html
-<canvas width="1080" height="1920"></canvas>
-<script>
-  window.duration = 12;            // seconds
-  window.seek = (seconds, frame) => {
-    // draw exactly this moment on the canvas
-  };
-  window.ready = loadEverything(); // optional: a promise, or true when done
-</script>
+```text
+video.mp4
+150 frames, 1920x1080 at 30 fps, 0.8 MB, 1.2 Mbit/s
+2.2 s with 2 browsers (1.1 s to start), 67 fps, 2.24x real time, h264 in the browser, direct
+2 frames compared with the page: 56.3 dB on average, lowest 55.3 dB (frame 120), colours within 0.51 of 255
 ```
 
-[examples/canvas-2d.html](examples/canvas-2d.html) and [examples/three.html](examples/three.html) are complete pages. Three rules come with being drawn by several browsers at once:
+<img src="docs/assets/quick-start.webp" alt="A spiral of orange squares on dark blue" width="320">
 
-1. **The same moment always looks the same.** Frames are drawn out of order and in different browsers, so nothing may be left over from the frame before. `frameswarm check scene.html` finds out.
-2. **Everything is on one canvas.** HTML on top of the canvas is not in the video. If you draw text on a second canvas, copy both into one.
-3. **The frame is finished when `seek` is.** If drawing takes a while (`await device.queue.onSubmittedWorkDone()`, loading a picture), return a promise.
+The last line compares frames of the file with the page. Above 40 dB, the difference is hard to see.
 
-If your function has another name, pass it: `--seek "window.film.drawAt"`. If a page has several canvases, choose one with `--canvas "#stage"`.
+frameswarm calls `window.seek` once for every frame, with the time in seconds. Several browsers draw different parts of the video, so a frame must not depend on the frame before it. `frameswarm check scene.html` finds frames that do.
 
-### Time and chance
+[Writing a page](docs/pages.md) explains how to wait for fonts and models, how time and random numbers work, and how to use the libraries below.
 
-The page has a clock of its own and does not see the one of the machine. `performance.now()`, `new Date()` and the time that `requestAnimationFrame` passes on stand at the frame being drawn. A page that goes by them, or by `THREE.Clock`, comes out right however many browsers draw it and however long a frame takes. `Math.random()` gives every browser the same numbers while the page loads, and each frame has numbers of its own.
+## Works with
 
-Two things keep running in real time: timers, because pages wait for things with `setTimeout`, and web workers.
+Anything that draws on a canvas: 2D, WebGL or WebGPU, with or without a library. Each picture links to a complete page. [The examples](examples/README.md) lists the command for each.
 
-### Pages without a `seek` function
+<table>
+  <tr>
+    <td align="center"><a href="examples/canvas-2d.html"><img src="docs/assets/examples/canvas-2d.webp" alt="Blue and violet dots moving in a ring" width="138"></a><br>2D canvas</td>
+    <td align="center"><a href="examples/shader.html"><img src="docs/assets/examples/shader.webp" alt="Soft blue and orange waves" width="138"></a><br>WebGL shaders</td>
+    <td align="center"><a href="examples/three.html"><img src="docs/assets/examples/three.webp" alt="Two strands of boxes winding around each other" width="138"></a><br>three.js</td>
+    <td align="center"><a href="examples/webgpu.html"><img src="docs/assets/examples/webgpu.webp" alt="A wavy sheet of glowing dots" width="138"></a><br>WebGPU</td>
+    <td align="center"><a href="examples/pixi.html"><img src="docs/assets/examples/pixi.webp" alt="A spiral of green and blue petals" width="138"></a><br>PixiJS</td>
+  </tr>
+  <tr>
+    <td align="center"><a href="examples/babylon.html"><img src="docs/assets/examples/babylon.webp" alt="A square field of coloured blocks in waves" width="138"></a><br>Babylon.js</td>
+    <td align="center"><a href="examples/gsap.html"><img src="docs/assets/examples/gsap.webp" alt="The word frameswarm on coloured stripes" width="138"></a><br>GSAP</td>
+    <td align="center"><a href="examples/lottie.html"><img src="docs/assets/examples/lottie.webp" alt="Coloured rings, partly open" width="138"></a><br>Lottie</td>
+    <td align="center"><a href="examples/p5.html"><img src="docs/assets/examples/p5.webp" alt="Wavy rings in yellow, green and blue" width="138"></a><br>p5.js</td>
+    <td align="center"><a href="examples/physics.html"><img src="docs/assets/examples/physics.webp" alt="Hundreds of coloured balls falling between pegs" width="138"></a><br>Matter.js</td>
+  </tr>
+</table>
 
-If your page animates itself with `requestAnimationFrame`, or with `setAnimationLoop` in three.js, you can render it as it is:
+## Usage
+
+Install the command, and then:
 
 ```sh
-frameswarm demo.html --loop --duration 10
+npm install --global github:mrf0xvn/frameswarm
 ```
-
-This works for loops that go by the time. A loop that counts frames (`rotation += 0.01`) or simulates physics builds every frame on the one before. Add `--workers 1` for those: one browser then draws everything in order.
-
-## Commands
 
 ```sh
-frameswarm scene.html -o video.mp4                      # the whole thing
-frameswarm "scene.html?w=1080&h=1920" --size 1080x1920  # query strings reach the page
-frameswarm scene.html --from 40 --duration 5            # a quick look at one passage
-frameswarm scene.html --audio music.wav --fps 60 --qp 18
-frameswarm stills scene.html --at 0.5,3,12.25 -o shots  # PNG files of single moments
-frameswarm check scene.html                             # finds frames that depend on other frames
-frameswarm doctor                                       # what this machine can do
+frameswarm scene.html --audio music.wav --fps 60       # with sound
+frameswarm "scene.html?theme=dark" --size 1080x1920    # the page sees the query string and the window size
+frameswarm scene.html --from 40 --duration 5           # only seconds 40 to 45
+frameswarm demo.html --loop --duration 10              # a page that animates itself and has no seek function
+frameswarm stills scene.html --at 0.5,3,12.25          # single frames as PNG files
+frameswarm check scene.html                            # finds frames that depend on other frames
+frameswarm doctor                                      # what this machine can do
 ```
 
-| Option | |
-| --- | --- |
-| `--fps` | 30 by default. `29.97` and `24000/1001` work |
-| `--qp` | quality from 0 to 51, lower is better and larger; 20 by default |
-| `--codec` | `h264` (default) or `hevc` |
-| `--audio` | adds a soundtrack, in step with the picture to the sample |
-| `--size` | size of the browser window; the video has the size of the canvas |
-| `--loop` | the page has no `seek` function and animates itself |
-| `--workers` | browsers side by side. By default 2 to 6, depending on the length of the video and the processor |
-| `--verify` | how many frames of the finished file to compare with the page |
-| `--encoder` | `auto`, `browser`, `ffmpeg`, or an ffmpeg encoder such as `libx264` |
+The [command line reference](docs/cli.md) lists every option.
 
-`frameswarm --help` lists the rest. Compiled shaders, one browser profile per worker and the results of the encoder check are kept in `%LOCALAPPDATA%\frameswarm`, `~/Library/Caches/frameswarm` or `~/.cache/frameswarm`. That takes about 25 MB per browser. Set `FRAMESWARM_CACHE` to move the folder. The first render of a page with many shaders is slower because they have to be compiled once.
-
-From Node:
+To call it from Node, install it in your project with `npm install github:mrf0xvn/frameswarm`:
 
 ```js
-import { render, stills } from 'frameswarm';
+import { render } from 'frameswarm';
 
-const { frames, elapsed } = await render({ page: 'scene.html', out: 'video.mp4', fps: 60, onprogress: console.log });
+const { frames, elapsed } = await render({ page: 'scene.html', out: 'video.mp4', fps: 60 });
 ```
 
-## How it works
-
-```mermaid
-flowchart LR
-  A[scheduler] -- "frames 0-673" --> B1[Chrome 1<br>draw, encode]
-  A -- "frames 674-1347" --> B2[Chrome 2<br>draw, encode]
-  A -- "..." --> B3[Chrome n<br>draw, encode]
-  B1 & B2 & B3 -- "compressed frames" --> M[MP4 writer]
-```
-
-**Several browsers.** One page can only keep a GPU busy for part of the time: its JavaScript and its draw calls share a single thread. So frameswarm gives every worker a Chrome of its own, which draws one long run of consecutive frames. Consecutive matters, because neighbouring frames use the same textures and shaders. A worker that runs out takes over the second half of the longest run that is left.
-
-**Encoding where the picture is.** The canvas goes into the browser's hardware encoder (WebCodecs) as a texture. What leaves the browser is about 40 kilobytes of H.264 per frame instead of eight megabytes of pixels. Every two seconds there is a keyframe, always at the same place, so pieces from different browsers join without a second encode. The MP4 writer is 335 lines of JavaScript in this repository.
-
-**A shortcut on Windows.** Chrome copies a canvas twice on its way into the encoder and waits for the GPU in between. A Chrome feature that is off by default hands the texture over directly, which gave 40 % more frames per second here. The colours it produces depend on the graphics driver, though. So the first time on each machine, frameswarm encodes a colour chart, decodes it and measures it. If the colours are off, it either corrects them exactly in a shader or leaves the shortcut alone.
-
-**Crashes.** If a browser dies or loses its WebGL context, its unfinished frames go to a new one.
-
-## Is the picture right?
-
-Every render checks itself. When a worker has nothing left to draw, it decodes a frame of the finished file and compares it, square by square, with what the page draws at that moment. This is one frame per browser by default, and `--verify 100` checks more. If something else is in the picture, the command fails and names the frame and the place.
-
-A handful of frames cannot tell whether the page keeps the first rule. That is what `frameswarm check scene.html` is for. It draws 100 moments twice, once right after the frame before them, as in a video, and once out of order in another browser. Then it lists where the two pictures differ. In the film above it found a wheel that kept its angle from an earlier shot. Nobody had noticed.
-
-I also measured the film against a lossless render, every tenth frame:
-
-| | Mbit/s | VMAF, mean | VMAF, 1st percentile | PSNR, luma |
-| --- | ---: | ---: | ---: | ---: |
-| screenshot loop (JPEG, then x264 at CRF 20) | 10.7 | 99.4 | 95.9 | 41.5 dB |
-| seek2mp4 | 10.7 | 99.9 | 98.1 | 42.6 dB |
-| frameswarm | 9.7 | 99.9 | 98.2 | 42.8 dB |
-
-Files are BT.709 with video range and are tagged as such, so players and YouTube show the colours of the page.
+`stills`, `check` and `doctor` are functions too. TypeScript types are included. See the [API reference](docs/api.md).
 
 ## Where it runs
 
-Node 20.11 or newer, and Chrome, Edge or Chromium. ffmpeg is optional on Windows and does the encoding on machines where the browser cannot.
+This is version 0.1. I have rendered one finished film with it, but it has been tested on few machines, and options may still change.
 
-| | Encoder | Tested |
+| System | Encoder | Tested with |
 | --- | --- | --- |
-| Windows, NVIDIA | in the browser, on the GPU | RTX 3070, Windows 10, Chrome 159 |
-| Windows, AMD or Intel | in the browser, on the GPU | not yet |
-| Linux | Chrome on Linux usually has no hardware encoder, so raw frames go to ffmpeg, which uses NVENC if it can | the test suite, in a Debian container without a GPU |
-| macOS | in the browser if it offers constant quality, otherwise ffmpeg with VideoToolbox | not yet |
+| Windows, NVIDIA | Chrome, on the graphics card | RTX 3070, Windows 10, Chrome 159 |
+| Windows, AMD or Intel | Chrome, on the graphics card | not yet |
+| Linux | ffmpeg, on the graphics card if possible | Debian 12 without a graphics card, Chromium 156 |
+| macOS | Chrome, or ffmpeg with VideoToolbox | not yet |
 
-If yours is not in the table, `frameswarm doctor` prints what frameswarm found. I would like to see it in an issue, whether it works or not.
+If your system is not in the table, please try it: save [three.html](examples/three.html), run `frameswarm three.html --duration 60`, and [tell me how it went](https://github.com/mrf0xvn/frameswarm/issues/new?template=hardware.yml), good or bad.
 
-Inside a container Chrome's sandbox usually cannot start. Either allow it (`--security-opt seccomp=unconfined`) or turn it off with `--chrome-arg=--no-sandbox`, but only for pages you trust.
+## How it works
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pipeline-dark.svg">
+    <img src="docs/assets/pipeline-light.svg" alt="The page is opened in up to six browsers. Each draws one part of the video and encodes it on the GPU. The parts are joined into one MP4 without encoding them again." width="640">
+  </picture>
+</p>
+
+One page cannot keep a graphics card fully busy, because its JavaScript and its draw calls share one thread. So frameswarm starts several browsers, and each draws one long part of the video. The canvas goes straight into Chrome's hardware encoder. In the film above, about 40 KB per frame leave the browser, instead of 8 MB of pixels. The parts are then joined without encoding them again.
+
+[How it works](docs/how-it-works.md) has the rest: the clock, the sound, the colour test on Windows, and what happens without a hardware encoder.
 
 ## Other tools
 
-frameswarm does one thing: pages that draw on a canvas. If yours is something else, use something else.
+frameswarm only renders pages that draw on a canvas. For other work, these tools fit better:
 
-- [seek2mp4](https://github.com/TongDucThanhNam/seek2mp4) renders ordinary web pages too: HTML, CSS animations, videos. It has motion blur.
+- [seek2mp4](https://github.com/TongDucThanhNam/seek2mp4) renders ordinary web pages too, with HTML, CSS animations and videos. It can also add motion blur.
 - [Strobe](https://github.com/hridaya423/strobe) renders existing Remotion and HyperFrames projects.
-- [Remotion](https://www.remotion.dev) and [HyperFrames](https://github.com/heygen-com/hyperframes) are complete frameworks for building videos from HTML and React, with editors and libraries.
+- [Remotion](https://www.remotion.dev) and [HyperFrames](https://github.com/heygen-com/hyperframes) are complete frameworks for making videos: Remotion with React, HyperFrames with HTML.
 
-## Development
+## Documentation
 
-```sh
-npm ci
-npm run check   # types, from the JSDoc comments
-npm test        # starts real browsers; ANGLE=swiftshader on a machine without a GPU
-```
+[Installation](docs/install.md) · [Writing a page](docs/pages.md) · [Command line](docs/cli.md) · [Node API](docs/api.md) · [How it works](docs/how-it-works.md) · [Benchmarks](docs/benchmarks.md) · [Troubleshooting](docs/troubleshooting.md)
 
-There is no build step and there are no runtime dependencies. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
+## Contributing
+
+Bug reports, hardware reports and pull requests are welcome, in English or Vietnamese. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up the project and what to keep in mind. Please report security problems [by email](SECURITY.md).
 
 ## Licence
 
-[AGPL-3.0](LICENSE). In short: use it for anything, including paid work. If you change it, or build it into something you distribute or offer as a service, the source of that has to be available under the same licence.
+[AGPL-3.0](LICENSE). You can use frameswarm for anything, including paid work, and change it for yourself. If you give it to others, changed or not, alone or as part of a larger program, you have to offer them the source code under the same licence. The same applies if you change it and let people use it over a network.
 
-**Your pages and your videos are yours.** As an additional permission under section 7 of the AGPL, a page does not become a covered work because frameswarm renders it, and neither do the files that frameswarm writes.
+**Your pages and your videos are yours.** An [additional permission](NOTICE.md) says so: a page does not fall under the licence because frameswarm renders it, and neither do the files that frameswarm writes.
 
 If the AGPL does not fit your product, write to foxvn.work@gmail.com for a commercial licence.

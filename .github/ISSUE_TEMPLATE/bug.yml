@@ -1,0 +1,32 @@
+name: Bug report
+description: Something fails, or the video is not what the page draws
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you expected, and what you got instead. Include the message if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The command, and everything it prints with --verbose
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: page
+    attributes:
+      label: Page
+      description: A small page that shows the problem helps most. Paste it here, or attach a file.
+      render: html
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of frameswarm doctor
+      render: json
+    validations:
+      required: true

@@ -1,0 +1,34 @@
+name: Hardware report
+description: Tell others whether it works on your machine. Reports of success are welcome too.
+title: "Hardware: "
+labels: [hardware]
+body:
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - It works
+        - It works, but it is slow
+        - It does not work
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of frameswarm doctor
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Output of a render
+      description: "Save https://github.com/mrf0xvn/frameswarm/blob/main/examples/three.html and run: frameswarm three.html --duration 60"
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else

@@ -1,0 +1,123 @@
+[Documentation](README.md)
+
+# Troubleshooting
+
+Start with `frameswarm doctor`. It prints the browser, the graphics card and the encoders that frameswarm found. If your problem is not on this page, please [open an issue](https://github.com/mrf0xvn/frameswarm/issues/new/choose) and include that output.
+
+- [The page does not start](#the-page-does-not-start)
+- [The video looks wrong](#the-video-looks-wrong)
+- [Chrome does not start](#chrome-does-not-start)
+- [The encoder](#the-encoder)
+- [It is slow](#it-is-slow)
+
+## The page does not start
+
+### The page was not ready after 120 s
+
+frameswarm waits for the page and says what is missing. After five seconds it also prints a note, "Still waiting for the page". Look for an error next to it first: a script that failed to load, or threw an exception, is reported there. While you write a page, `--timeout 10` saves you the wait.
+
+| What is missing | What to do |
+| --- | --- |
+| no seek function | Define `window.seek`. In a script of type `module`, a function called `seek` is not a property of `window` by itself, so write `window.seek = seek`. If your function has another name, pass it: `--seek "film.drawAt"`. If the page animates itself, use `--loop`. |
+| window.ready is still pending | Something the page waits for never finished. Often that is a file that could not be loaded. The page may load files from [the folder that is served](pages.md#loading-fonts-pictures-and-models). Choose another one with `--root`. |
+| window.ready is still false | `window.ready` has a value, but it never became true. |
+| it does not call requestAnimationFrame() | `--loop` needs a page that keeps calling `requestAnimationFrame`. If the animation only starts with a click, start it in a script. |
+
+### How long is the video?
+
+The page has no `window.duration`. Set it, or pass `--duration`.
+
+### No canvas found
+
+frameswarm records a canvas, not the whole page. If the canvas is not in the document, set `window.canvas`. For pages made of HTML elements, use one of the [other tools](../README.md#other-tools).
+
+### The canvas is 1081x607. Video needs an even width and height.
+
+Give the canvas an even size. If it follows the window, set that with `--size`.
+
+### The canvas is 3840x2160, larger than the window
+
+This is only a hint. Pass that size as `--size`, and the render starts sooner.
+
+### The animation loop of the page has ended
+
+The page stopped calling `requestAnimationFrame` before the video was over. Use a shorter `--duration`, or keep the loop running.
+
+### Audio: the browser cannot decode this file
+
+Convert the sound to WAV or MP3 first, for example with `ffmpeg -i sound.xyz sound.wav`.
+
+## The video looks wrong
+
+### These frames do not show what the page draws
+
+A frame of the finished file does not match what the page draws at that time. The usual reason is something left over from another frame. To find out what and where, run:
+
+```sh
+frameswarm check scene.html --frames 400
+```
+
+Common causes:
+
+- An object is moved in one scene and never put back. Set everything that can change in every call of `seek`.
+- A value grows with every frame: `rotation += 0.01`. Compute it from the time: `rotation = 0.01 * frame`.
+- A mixer is advanced with `mixer.update(delta)`. Use `mixer.setTime(seconds)`.
+- Something is loaded in the background and shows up a few frames later, such as a font. Wait for it in `window.ready`.
+- `setTimeout` or `setInterval` moves something.
+
+If every frame has to build on the one before, as in a simulation, let one browser draw them all in order: `--workers 1 --verify 0`.
+
+### The video is black or empty
+
+Save one frame with `frameswarm stills scene.html --at 1`.
+
+- If that is empty too, the page draws nothing in `seek`. In three.js, check that `renderer.render()` is called there and not only in the animation loop.
+- If the page has several canvases, choose the right one with `--canvas`.
+- Transparent parts of a canvas are black in the video.
+
+### Text appears in the wrong font
+
+The font was not loaded yet. Declare it with `@font-face` or in a stylesheet, and add it to `window.ready`: `document.fonts.load('700 80px Inter')`.
+
+### The colours of these frames are wrong
+
+Please report this with the output of `frameswarm doctor`. Until it is fixed, `--encoder ffmpeg` avoids the problem.
+
+## Chrome does not start
+
+### Chrome not found, or No browser at ...
+
+Install Google Chrome, or set `CHROME` to a Chrome, Edge or Chromium executable.
+
+### Chrome cannot start its sandbox
+
+This happens as root and in containers. Run frameswarm as a normal user, and allow the sandbox as shown in [In a container](install.md#in-a-container). If that is not possible and you trust the page, turn the sandbox off with `--chrome-arg=--no-sandbox`.
+
+### WebGL2 is not available
+
+Chrome found no graphics card that it can use. Add `--angle swiftshader` to draw on the processor.
+
+### The browsers keep dying
+
+Five browsers have crashed in one render. The reason is in brackets. If memory or video memory is short, use fewer browsers: `--workers 2`. `No sign of life` means that a call of `seek` did not finish.
+
+A single line such as `WebGL context lost. Starting another browser.` or `The browser profile is still in use. Starting another browser.` is harmless. The missing frames are drawn by the new browser.
+
+### All 64 browser profiles are in use
+
+If no render is running, delete the [folder with the browser profiles](cli.md#environment).
+
+## The encoder
+
+### Nothing here can encode the video
+
+The message says what is missing. Install ffmpeg, or set `FFMPEG` to its executable. frameswarm uses the encoder of the graphics card through ffmpeg if it can.
+
+If the message is about HEVC: many graphics cards can only encode H.264. Leave out `--codec hevc`.
+
+## It is slow
+
+- **`frameswarm doctor` shows `SwiftShader` or `llvmpipe` under `gpu`.** Chrome is drawing on the processor. Update the graphics driver. On Linux, try `--angle vulkan`.
+- **The encoder is `libx264`.** Then the processor encodes. `frameswarm doctor` shows whether the browser or ffmpeg have a hardware encoder.
+- **Only the first render is slow.** The shaders are being compiled. They are kept for the next time.
+- **The page is slow itself.** Measure the frames per second with `--workers 1`. [Writing a page](pages.md#speed) has the ways to make it faster.
