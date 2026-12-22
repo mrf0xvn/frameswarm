@@ -36,15 +36,15 @@ frameswarm is for people who make videos with code: three.js scenes, shaders, 2D
 
 Only the canvas is recorded. For pages made of HTML and CSS, use [another tool](#other-tools).
 
-- **20 to 30 times as fast as a screenshot loop** in one browser, [measured on my machine](#benchmarks). Each frame goes from the canvas straight into the hardware encoder and is encoded once.
+- **20 to 30 times as fast as a screenshot loop** that uses one browser, [measured on my machine](#benchmarks). Each frame goes from the canvas straight into the hardware encoder and is encoded once.
 - **No jumps between the parts.** The page has its own clock, which follows the video. `performance.now()`, `Date`, `requestAnimationFrame` and `Math.random()` give the same values in every browser.
 - **It checks its own output.** frameswarm decodes a few frames of the finished file, by default one per browser, and compares them with the page. If one does not match, the command fails and names the frame and the place.
-- **A crash does not end the render.** If a browser or the graphics driver crashes, a new browser draws the missing frames.
+- **One crash does not end the render.** If a browser or the graphics driver crashes, a new browser draws the missing frames.
 - **No npm dependencies.** It uses the Chrome or Edge you already have. There is no Electron and no native addon.
 
 ## Benchmarks
 
-Seconds to render one minute of 1920x1080 video at 30 frames per second, including the start of the browsers. Shorter is better.
+Seconds to render one minute of 1920x1080 video at 30 frames per second, including the time to start the browsers. Shorter is better.
 
 <p>
   <picture>
@@ -55,7 +55,7 @@ Seconds to render one minute of 1920x1080 video at 30 frames per second, includi
 
 [seek2mp4](https://github.com/TongDucThanhNam/seek2mp4) is the fastest other tool I found for pages like these. It is faster when everything is drawn with WebGL, because its native module uses NVIDIA's encoder directly. frameswarm is faster when a scene also uses 2D canvases, for example for faces, captions or gauges, because it avoids a slow step in Chrome. The screenshot loop is the usual home-made script: one browser, one screenshot per frame, piped into ffmpeg.
 
-Median of three runs with the default settings of each tool, on an RTX 3070 and a 22-core Xeon with Windows 10 and Chrome 159. The screenshot loop ran once. With fewer processor cores, frameswarm starts fewer browsers. [The pages, other settings, a finished film and the picture quality](docs/benchmarks.md)
+Median of three runs with the default settings of each tool, on an RTX 3070 and a 22-core Xeon with Windows 10 and Chrome 159. The screenshot loop ran once. With fewer processor cores, frameswarm starts fewer browsers. [Benchmarks](docs/benchmarks.md) describes the pages, other settings, a finished film and the picture quality.
 
 ## Quick start
 
@@ -95,17 +95,17 @@ video.mp4
 2 frames compared with the page: 56.3 dB on average, lowest 55.3 dB (frame 120), colours within 0.51 of 255
 ```
 
+The last line says how closely frames of the file match the page. Above 40 dB, the difference is hard to see.
+
 <img src="docs/assets/quick-start.webp" alt="A spiral of orange squares on dark blue" width="320">
 
-The last line compares frames of the file with the page. Above 40 dB, the difference is hard to see.
-
-frameswarm calls `window.seek` once for every frame, with the time in seconds. Several browsers draw different parts of the video, so a frame must not depend on the frame before it. `frameswarm check scene.html` finds frames that do.
+frameswarm calls `window.seek` for every frame, with the time in seconds. Several browsers draw different parts of the video, so a frame must not depend on the frame before it. `frameswarm check scene.html` finds frames that do.
 
 [Writing a page](docs/pages.md) explains how to wait for fonts and models, how time and random numbers work, and how to use the libraries below.
 
 ## Works with
 
-Anything that draws on a canvas: 2D, WebGL or WebGPU, with or without a library. Each picture links to a complete page. [The examples](examples/README.md) lists the command for each.
+Anything that draws on a canvas: 2D, WebGL or WebGPU, with or without a library, such as three.js, Babylon.js, PixiJS, p5.js, GSAP, Lottie or Matter.js. Each picture links to a complete page. [Examples](examples/README.md) lists the command for each.
 
 <table>
   <tr>
@@ -126,11 +126,13 @@ Anything that draws on a canvas: 2D, WebGL or WebGPU, with or without a library.
 
 ## Usage
 
-Install the command, and then:
+Install the command:
 
 ```sh
 npm install --global github:mrf0xvn/frameswarm
 ```
+
+Then, for example:
 
 ```sh
 frameswarm scene.html --audio music.wav --fps 60       # with sound
@@ -165,7 +167,7 @@ This is version 0.1. I have rendered one finished film with it, but it has been 
 | Linux | ffmpeg, on the graphics card if possible | Debian 12 without a graphics card, Chromium 156 |
 | macOS | Chrome, or ffmpeg with VideoToolbox | not yet |
 
-If your system is not in the table, please try it: save [three.html](examples/three.html), run `frameswarm three.html --duration 60`, and [tell me how it went](https://github.com/mrf0xvn/frameswarm/issues/new?template=hardware.yml), good or bad.
+If your system is marked "not yet" or is not in the table, please try it: install the command, save [three.html](examples/three.html), run `frameswarm three.html --duration 60`, and [tell me how it went](https://github.com/mrf0xvn/frameswarm/issues/new?template=hardware.yml), good or bad.
 
 ## How it works
 
@@ -200,6 +202,6 @@ Bug reports, hardware reports and pull requests are welcome, in English or Vietn
 
 [AGPL-3.0](LICENSE). You can use frameswarm for anything, including paid work, and change it for yourself. If you give it to others, changed or not, alone or as part of a larger program, you have to offer them the source code under the same licence. The same applies if you change it and let people use it over a network.
 
-**Your pages and your videos are yours.** An [additional permission](NOTICE.md) says so: a page does not fall under the licence because frameswarm renders it, and neither do the files that frameswarm writes.
+**Your pages and your videos are yours.** An [additional permission](NOTICE.md) says so: rendering a page with frameswarm does not put the page under the AGPL. The files that frameswarm writes are not under it either.
 
 If the AGPL does not fit your product, write to foxvn.work@gmail.com for a commercial licence.

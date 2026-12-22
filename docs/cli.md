@@ -9,7 +9,7 @@ frameswarm check <page> [--frames 100] [options]
 frameswarm doctor
 ```
 
-`<page>` is an HTML file, a folder with an `index.html`, or a URL. A query string reaches the page: `frameswarm "scene.html?theme=dark"`.
+`<page>` is an HTML file, a folder with an `index.html`, or a URL. The page sees the query string: `frameswarm "scene.html?theme=dark"`.
 
 - [Render a video](#render-a-video)
 - [Save single frames](#save-single-frames)
@@ -28,7 +28,7 @@ frameswarm scene.html -o video.mp4 --audio music.wav --fps 60
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `-o`, `--out <file>` | name of the page with `.mp4`, in the current folder | The video, always an MP4. It appears under this name only when it is complete, and then replaces an older file. |
+| `-o`, `--out <file>` | name of the page with `.mp4`, in the current folder | The video, always an MP4. It appears under this name only when it is complete, and then replaces an older file. A file that the page itself uses is never replaced. |
 | `--fps <rate>` | `30` | `60`, `24000/1001` and so on. `29.97` is read as 30000/1001 and `23.976` as 24000/1001. |
 | `--duration <seconds>` | `window.duration`, or what is left of it after `--from` | Length of the video. |
 | `--from <seconds>` | `0` | Where to start. With `--duration`, only that section is rendered. |
@@ -92,11 +92,11 @@ Draws a sample of frames in two browsers, in order in one and out of order in th
 | `--chrome <file>` | found | Browser executable: Chrome, Edge or Chromium. |
 | `--angle <backend>` | `d3d11` on Windows, `metal` on macOS, `gl-egl` on Linux | The graphics API that Chrome uses for WebGL. `swiftshader` works without a graphics card. |
 | `--chrome-arg=<switch>` | | One more switch for the browser. Can be repeated. |
-| `--timeout <seconds>` | `120` | How long to wait for a page that does not answer. If that happens during a render, a new browser tries again, up to four times. |
+| `--timeout <seconds>` | `120` | How long to wait for a page to get ready, or to answer during a render. In the second case a new browser tries again, up to four times. |
 
 ### How many browsers
 
-One more than the video has blocks of 600 frames, but at least two, at most six, and at most a quarter of the processor's threads. So with 24 threads or more, a video of 300 frames gets two browsers, one of 1,800 frames gets four, and from 2,401 frames on it is six.
+frameswarm divides the number of frames by 600, rounds up and adds one. The result is limited to six, and to a quarter of the processor's threads, but it is never less than two. So with 24 threads or more, a video of 300 frames gets two browsers, one of 1,800 frames gets four, and from 2,401 frames on it is six.
 
 frameswarm has to know the length before the first browser starts. It takes it from `--duration`, or from a line such as `window.duration = 12;` in the HTML file. If it finds neither, it assumes a long video.
 
@@ -105,7 +105,7 @@ frameswarm has to know the length before the first browser starts. It takes it f
 | Option | Description |
 | --- | --- |
 | `--json` | Prints the result as JSON on standard output. |
-| `-v`, `--verbose` | Shows everything the page writes to its console. Errors and warnings are always shown. |
+| `-v`, `--verbose` | Shows what the page writes to its console. A line that several browsers write is shown once. Errors and warnings are always shown. |
 | `--version` | Prints the version. |
 | `-h`, `--help` | Prints all options. |
 
@@ -147,7 +147,7 @@ With `--json`, a render prints this. The [API reference](api.md#renderoptions) e
 
 `stills --json` prints a list of file names, and `check --json` prints `{ "frames": 100, "different": [] }`.
 
-The exit code is 0 when everything went well, and 1 when something failed. It is also 1 when a frame of the video does not match the page, or when `check` found differences. The video is kept in that case, so that you can look at it.
+The exit code is 0 when everything went well, and 1 when something failed. It is also 1 when `check` found differences, or when a frame of the video does not match the page. In the last case the video is kept, so that you can look at it.
 
 ## Environment
 

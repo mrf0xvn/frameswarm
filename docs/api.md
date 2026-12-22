@@ -28,7 +28,7 @@ console.log(`${result.frames} frames in ${result.elapsed.toFixed(1)} s`);
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `page` | `string` | required | An HTML file, with a query string if you like, a folder with an `index.html`, or a URL. |
-| `out` | `string` | required | The MP4 to write. |
+| `out` | `string` | required | The MP4 to write. Its folder is created if necessary. |
 | `fps` | `number \| string` | `30` | `60`, `29.97`, `'24000/1001'`. |
 | `duration` | `number` | `window.duration` | Length in seconds. |
 | `from` | `number` | `0` | First second to render. |
@@ -36,7 +36,7 @@ console.log(`${result.frames} frames in ${result.elapsed.toFixed(1)} s`);
 | `codec` | `'h264' \| 'hevc'` | `'h264'` | HEVC files are smaller, but fewer players can show them. |
 | `qp` | `number` | `20` | Quality from 0 to 51. Lower values look better and make larger files. |
 | `gop` | `number` | two seconds | Keyframe interval in frames. |
-| `audio` | `string` | | Sound file to add. |
+| `audio` | `string` | | Sound file to add. With `from`, it starts there too. |
 | `audioBitrate` | `number` | `192000` | Bits per second. |
 | `seek` | `string` | `'window.seek'` | Expression for the function that draws a frame. |
 | `loop` | `boolean` | `false` | For a page without such a function: runs its own animation loop. |
@@ -82,7 +82,7 @@ if (result.verified.some(({ same }) => !same)) throw new Error('The video does n
 
 ## stills(options)
 
-Saves single frames as pictures. Returns the file names, relative to the current folder if `out` was.
+Saves single frames as pictures. Returns the file names. They are relative if `out` is relative.
 
 ```js
 const files = await stills({ page: 'scene.html', times: [0.5, 3, 12.25], out: 'shots', format: 'webp' });

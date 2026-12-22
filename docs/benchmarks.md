@@ -30,7 +30,7 @@ Seconds from the command to the finished file:
 | seek2mp4, best number of workers | 4.3 (2) | 6.5 (8) | 20.3 (10) |
 | Screenshot loop | 128.2 | 164.0 | 236.5 |
 
-Bold is the fastest tool with its default settings. Median of three runs. One run before them was not counted, so that shaders were compiled and files were cached. The screenshot loop ran once.
+By default, frameswarm uses four browsers for 1,800 frames on this machine. Bold is the fastest tool with its default settings. Median of three runs. One run before them was not counted, so that shaders were compiled and files were cached. The screenshot loop ran once.
 
 frameswarm and seek2mp4 encoded H.264 at quantizer 20. The screenshot loop is [bench/screenshot-loop.js](../bench/screenshot-loop.js): one browser, a JPEG of quality 95 for every frame, encoded with x264, preset veryfast, CRF 20.
 
@@ -43,7 +43,7 @@ frameswarm and seek2mp4 encoded H.264 at quantizer 20. The screenshot loop is [b
 
 **Pages that draw slowly** gain from every browser until the graphics card or the processor is busy. On this machine that is the case with six.
 
-**2D canvases as textures** are where the tools differ most. A caption or a face is often painted on a 2D canvas and then uploaded as an sRGB texture. For 512x512 pixels that takes Chrome 10 ms, because it reads the canvas back from the graphics card, converts it and uploads it again. frameswarm moves such canvases to ordinary memory, from where it takes 2 ms. In the scene with captions this brings the time per frame from 75 ms down to 9 ms.
+**2D canvases as textures** are where the tools differ most. A caption or a face is often painted on a 2D canvas and then uploaded as an sRGB texture. For 512x512 pixels that takes Chrome 10 ms, because it reads the canvas back from the graphics card, converts it and uploads it again. frameswarm moves such canvases to ordinary memory, and the upload then takes 2 ms. In the scene with captions this brings the time per frame from 75 ms down to 9 ms.
 
 ## A finished film
 
@@ -69,7 +69,7 @@ QUALITY_ROWS
 
 VMAF estimates how close a video looks to the original, from 0 to 100. PSNR measures the difference in brightness, in dB. Higher is better for both.
 
-The same for the film, with 404 frames:
+The same for the film, with 404 frames. 99% of the frames are at or above the 1st percentile.
 
 | Tool | Mbit/s | VMAF | VMAF, 1st percentile | PSNR |
 | --- | ---: | ---: | ---: | ---: |
@@ -79,7 +79,7 @@ The same for the film, with 404 frames:
 
 At the same quantizer, frameswarm and seek2mp4 are practically equal. The screenshot loop is not at the same setting: it compresses every frame as a JPEG first, and CRF 20 of x264 is not the same as quantizer 20. In the heavy scene its file is smaller, but the PSNR is also 6 dB lower.
 
-Files from frameswarm have BT.709 colours with video range and are marked as such, so players and YouTube show the colours of the page.
+Files from frameswarm have BT.709 colours in limited range and are marked as such, so players and YouTube show the colours of the page.
 
 ## Repeat the measurements
 

@@ -36,10 +36,10 @@ frameswarm dành cho người làm video bằng code: cảnh three.js, shader, a
 
 Chỉ nội dung trên canvas được ghi lại. Với trang làm bằng HTML và CSS, hãy dùng [công cụ khác](#công-cụ-khác).
 
-- **Nhanh gấp 20 đến 30 lần so với chụp màn hình từng frame** bằng một trình duyệt, [đo trên máy của tôi](#tốc-độ). Mỗi frame đi thẳng từ canvas vào bộ mã hoá phần cứng và chỉ được mã hoá một lần.
+- **Nhanh gấp 20 đến 30 lần so với script chụp màn hình từng frame** chỉ dùng một trình duyệt, [đo trên máy của tôi](#tốc-độ). Mỗi frame đi thẳng từ canvas vào bộ mã hoá phần cứng và chỉ được mã hoá một lần.
 - **Chỗ nối không bị nhảy hình.** Trang có đồng hồ riêng, chạy theo thời gian của video. `performance.now()`, `Date`, `requestAnimationFrame` và `Math.random()` trả về cùng giá trị ở mọi trình duyệt.
 - **Tự kiểm tra kết quả.** frameswarm giải mã vài frame của file đã xong, mặc định mỗi trình duyệt một frame, rồi so với trang. Nếu có frame không khớp, lệnh báo lỗi và chỉ rõ frame nào, vị trí nào.
-- **Trình duyệt sập không làm hỏng lần render.** Nếu một trình duyệt hay driver đồ hoạ sập giữa chừng, trình duyệt mới sẽ vẽ các frame còn thiếu.
+- **Một trình duyệt sập không làm hỏng lần render.** Nếu một trình duyệt hay driver đồ hoạ sập giữa chừng, trình duyệt mới sẽ vẽ các frame còn thiếu.
 - **Không phụ thuộc gói npm nào.** Dùng luôn Chrome hoặc Edge có sẵn trên máy, không cần Electron hay native addon.
 
 ## Tốc độ
@@ -55,7 +55,7 @@ Số giây để render một phút video 1920x1080, 30 fps, tính cả lúc kh�
 
 [seek2mp4](https://github.com/TongDucThanhNam/seek2mp4) là công cụ nhanh nhất tôi tìm được cho loại trang này, ngoài frameswarm. Nó nhanh hơn khi mọi thứ đều vẽ bằng WebGL, vì có native module gọi thẳng bộ mã hoá của NVIDIA. frameswarm nhanh hơn khi cảnh dùng thêm canvas 2D, ví dụ để vẽ khuôn mặt, phụ đề hay đồng hồ đo, vì nó tránh được một bước chậm của Chrome. "Chụp từng frame" là kiểu script tự viết thường gặp: một trình duyệt, mỗi frame chụp màn hình một lần rồi đưa vào ffmpeg.
 
-Trung vị của ba lần chạy với cài đặt mặc định của từng công cụ, trên RTX 3070 và Xeon 22 nhân, Windows 10, Chrome 159. Cách chụp từng frame chỉ chạy một lần. Máy ít nhân hơn thì frameswarm mở ít trình duyệt hơn. [Các trang đo, cài đặt khác, một phim hoàn chỉnh và chất lượng hình](docs/benchmarks.md) (tiếng Anh)
+Trung vị của ba lần chạy với cài đặt mặc định của từng công cụ, trên RTX 3070 và Xeon 22 nhân, Windows 10, Chrome 159. Cách chụp từng frame chỉ chạy một lần. Máy ít nhân hơn thì frameswarm mở ít trình duyệt hơn. [Trang số liệu đo](docs/benchmarks.md) (tiếng Anh) nói về các trang đo, cài đặt khác, một phim hoàn chỉnh và chất lượng hình.
 
 ## Bắt đầu nhanh
 
@@ -95,17 +95,17 @@ video.mp4
 2 frames compared with the page: 56.3 dB on average, lowest 55.3 dB (frame 120), colours within 0.51 of 255
 ```
 
-<img src="docs/assets/quick-start.webp" alt="Xoắn ốc gồm các ô vuông màu cam trên nền xanh đậm" width="320">
-
 Dòng cuối cho biết các frame trong file giống trang đến mức nào. Từ 40 dB trở lên thì mắt khó nhận ra khác biệt.
 
-frameswarm gọi `window.seek` cho từng frame, kèm thời gian tính bằng giây. Vì nhiều trình duyệt cùng vẽ các đoạn khác nhau, frame này không được phụ thuộc vào frame trước. Lệnh `frameswarm check scene.html` tìm ra những frame bị phụ thuộc.
+<img src="docs/assets/quick-start.webp" alt="Xoắn ốc gồm các ô vuông màu cam trên nền xanh đậm" width="320">
+
+frameswarm gọi `window.seek` cho từng frame, kèm thời gian tính bằng giây. Vì nhiều trình duyệt cùng vẽ các đoạn khác nhau, một frame không được phụ thuộc vào frame trước nó. Lệnh `frameswarm check scene.html` tìm ra những frame còn phụ thuộc vào frame khác.
 
 [Hướng dẫn viết trang](docs/pages.md) (tiếng Anh) giải thích cách chờ font và mô hình 3D tải xong, cách xử lý thời gian và số ngẫu nhiên, và cách dùng từng thư viện dưới đây.
 
 ## Dùng được với
 
-Mọi thứ vẽ lên canvas: 2D, WebGL hay WebGPU, có hoặc không dùng thư viện. Mỗi hình dẫn tới một trang hoàn chỉnh. [Danh sách ví dụ](examples/README.md) có lệnh cho từng trang.
+Mọi thứ vẽ lên canvas: 2D, WebGL hay WebGPU, có hoặc không dùng thư viện, ví dụ three.js, Babylon.js, PixiJS, p5.js, GSAP, Lottie hay Matter.js. Mỗi hình dẫn tới một trang hoàn chỉnh. [Danh sách ví dụ](examples/README.md) có lệnh cho từng trang.
 
 <table>
   <tr>
@@ -126,11 +126,13 @@ Mọi thứ vẽ lên canvas: 2D, WebGL hay WebGPU, có hoặc không dùng thư
 
 ## Cách dùng
 
-Cài lệnh, rồi dùng như sau:
+Cài lệnh:
 
 ```sh
 npm install --global github:mrf0xvn/frameswarm
 ```
+
+Rồi dùng, ví dụ:
 
 ```sh
 frameswarm scene.html --audio music.wav --fps 60       # có âm thanh
@@ -152,7 +154,7 @@ import { render } from 'frameswarm';
 const { frames, elapsed } = await render({ page: 'scene.html', out: 'video.mp4', fps: 60 });
 ```
 
-`stills`, `check` và `doctor` cũng gọi được như hàm. Có sẵn type cho TypeScript. Xem [tài liệu API](docs/api.md) (tiếng Anh).
+`stills`, `check` và `doctor` cũng là các hàm. Có sẵn type cho TypeScript. Xem [tài liệu API](docs/api.md) (tiếng Anh).
 
 ## Chạy được trên máy nào
 
@@ -162,10 +164,10 @@ const { frames, elapsed } = await render({ page: 'scene.html', out: 'video.mp4',
 | --- | --- | --- |
 | Windows, NVIDIA | Chrome, trên card đồ hoạ | RTX 3070, Windows 10, Chrome 159 |
 | Windows, AMD hoặc Intel | Chrome, trên card đồ hoạ | chưa |
-| Linux | ffmpeg, dùng card đồ hoạ nếu có | Debian 12 không có card đồ hoạ, Chromium 156 |
+| Linux | ffmpeg, dùng card đồ hoạ nếu được | Debian 12 không có card đồ hoạ, Chromium 156 |
 | macOS | Chrome, hoặc ffmpeg với VideoToolbox | chưa |
 
-Nếu máy bạn không có trong bảng, hãy chạy thử: lưu [three.html](examples/three.html), chạy `frameswarm three.html --duration 60`, rồi [cho tôi biết kết quả](https://github.com/mrf0xvn/frameswarm/issues/new?template=hardware.yml). Chạy được hay không đều có ích.
+Nếu máy bạn thuộc loại "chưa" hoặc không có trong bảng, hãy chạy thử: cài lệnh, lưu [three.html](examples/three.html), chạy `frameswarm three.html --duration 60`, rồi [cho tôi biết kết quả](https://github.com/mrf0xvn/frameswarm/issues/new?template=hardware.yml). Chạy được hay không đều có ích.
 
 ## Cách hoạt động
 
@@ -178,7 +180,7 @@ Nếu máy bạn không có trong bảng, hãy chạy thử: lưu [three.html](e
 
 JavaScript và lệnh vẽ của một trang chạy chung một luồng, nên một trang không tận dụng hết được card đồ hoạ. Vì vậy frameswarm mở nhiều trình duyệt, mỗi trình duyệt vẽ một đoạn dài của video. Canvas được đưa thẳng vào bộ mã hoá phần cứng của Chrome. Với phim ở trên, mỗi frame chỉ có khoảng 40 KB ra khỏi trình duyệt, thay vì 8 MB pixel. Sau đó các đoạn được nối lại mà không phải mã hoá lần nữa.
 
-[How it works](docs/how-it-works.md) (tiếng Anh) nói phần còn lại: đồng hồ của trang, âm thanh, bài thử màu trên Windows, và cách làm khi không có bộ mã hoá phần cứng.
+[How it works](docs/how-it-works.md) (tiếng Anh) giải thích phần còn lại: đồng hồ của trang, âm thanh, bước kiểm tra màu trên Windows, và cách xử lý khi không có bộ mã hoá phần cứng.
 
 ## Công cụ khác
 
@@ -200,6 +202,6 @@ Báo lỗi, báo kết quả trên phần cứng mới và pull request đều �
 
 [AGPL-3.0](LICENSE). Bạn được dùng frameswarm cho mọi việc, kể cả công việc có thu tiền, và được sửa để dùng riêng. Nếu bạn đưa nó cho người khác, dù đã sửa hay chưa, dù riêng lẻ hay nằm trong một phần mềm lớn hơn, bạn phải cung cấp mã nguồn cho họ theo cùng giấy phép. Điều này cũng áp dụng khi bạn sửa nó rồi cho người khác dùng qua mạng.
 
-**Trang và video của bạn là của bạn.** Có một [quyền bổ sung](NOTICE.md) nói rõ: một trang không bị ràng buộc bởi giấy phép này chỉ vì frameswarm render nó, và các file do frameswarm ghi ra cũng vậy.
+**Trang và video của bạn là của bạn.** Một [quyền bổ sung](NOTICE.md) (tiếng Anh) nói rõ điều này: render một trang bằng frameswarm không khiến trang đó phải theo AGPL. Các file do frameswarm ghi ra cũng không phải theo AGPL.
 
 Nếu AGPL không hợp với sản phẩm của bạn, hãy gửi email tới foxvn.work@gmail.com để hỏi về giấy phép thương mại.

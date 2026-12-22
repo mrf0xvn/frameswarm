@@ -48,6 +48,9 @@ const LANGUAGES = {
   },
 }; // prettier-ignore
 
+/** As shown, so that readers who divide the numbers themselves get the same factor. */
+const rounded = (value) => Number(LANGUAGES[''].number(value));
+
 const svg = (height, title, content) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}" viewBox="0 0 ${WIDTH} ${height}" font-family="${FONT}" role="img" aria-label="${title}"><title>${title}</title>${content.join('')}</svg>\n`;
 
@@ -86,7 +89,7 @@ function chart(theme, language) {
           `<path d="M${cut + 5} ${y - 3}l-8 ${thickness + 6}M${cut + 13} ${y - 3}l-8 ${thickness + 6}" stroke="${theme.loop}" stroke-width="1.5" fill="none"/>`,
         );
       }
-      const factor = tool === 'loop' ? `<tspan dx="7" font-size="14">${language.times(Math.round(value / times.frameswarm))}</tspan>` : '';
+      const factor = tool === 'loop' ? `<tspan dx="7" font-size="14">${language.times(Math.round(rounded(value) / rounded(times.frameswarm)))}</tspan>` : '';
       content.push(
         `<text x="${(left + width + 9).toFixed(1)}" y="${middle}" fill="${own ? theme.ink : theme.quiet}" font-size="15" font-weight="${own ? 600 : 400}">${language.number(value)} s${factor}</text>`,
       );

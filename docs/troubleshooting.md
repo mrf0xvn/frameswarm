@@ -14,7 +14,7 @@ Start with `frameswarm doctor`. It prints the browser, the graphics card and the
 
 ### The page was not ready after 120 s
 
-frameswarm waits for the page and says what is missing. After five seconds it also prints a note, "Still waiting for the page". Look for an error next to it first: a script that failed to load, or threw an exception, is reported there. While you write a page, `--timeout 10` saves you the wait.
+frameswarm waits for the page and says what is missing. After five seconds it prints a note, "Still waiting for the page". Look for an error next to it first: a script that could not be loaded, or threw an exception, is reported there. If a script has failed and there is no seek function, frameswarm gives up then, with the message "The page is not ready, and one of its scripts has failed".
 
 | What is missing | What to do |
 | --- | --- |
@@ -43,6 +43,10 @@ This is only a hint. Pass that size as `--size`, and the render starts sooner.
 
 The page stopped calling `requestAnimationFrame` before the video was over. Use a shorter `--duration`, or keep the loop running.
 
+### The page itself uses ...
+
+The page has loaded a file with the name of your video, for example a clip `scene.mp4` in `scene.html`. Give the video another name with `-o`, or the clip would be gone.
+
 ### Audio: the browser cannot decode this file
 
 Convert the sound to WAV or MP3 first, for example with `ffmpeg -i sound.xyz sound.wav`.
@@ -60,7 +64,7 @@ frameswarm check scene.html --frames 400
 Common causes:
 
 - An object is moved in one scene and never put back. Set everything that can change in every call of `seek`.
-- A value grows with every frame: `rotation += 0.01`. Compute it from the time: `rotation = 0.01 * frame`.
+- A value grows with every frame: `rotation += 0.01`. Compute it from the time: `rotation = 0.3 * seconds`.
 - A mixer is advanced with `mixer.update(delta)`. Use `mixer.setTime(seconds)`.
 - Something is loaded in the background and shows up a few frames later, such as a font. Wait for it in `window.ready`.
 - `setTimeout` or `setInterval` moves something.
@@ -79,13 +83,17 @@ Save one frame with `frameswarm stills scene.html --at 1`.
 
 The font was not loaded yet. Declare it with `@font-face` or in a stylesheet, and add it to `window.ready`: `document.fonts.load('700 80px Inter')`.
 
+### The video is finished, but it cannot replace ...
+
+Another program, such as a player, has the old video open. Close it, and rename the new file, whose name is in the message.
+
 ### The colours of these frames are wrong
 
 Please report this with the output of `frameswarm doctor`. Until it is fixed, `--encoder ffmpeg` avoids the problem.
 
 ## Chrome does not start
 
-### Chrome not found, or No browser at ...
+### Chrome not found, No browser at ..., No browser called ...
 
 Install Google Chrome, or set `CHROME` to a Chrome, Edge or Chromium executable.
 
@@ -99,11 +107,11 @@ Chrome found no graphics card that it can use. Add `--angle swiftshader` to draw
 
 ### The browsers keep dying
 
-Five browsers have crashed in one render. The reason is in brackets. If memory or video memory is short, use fewer browsers: `--workers 2`. `No sign of life` means that a call of `seek` did not finish.
+Five browsers have crashed in one render. The reason is in brackets. If memory or video memory is short, use fewer browsers: `--workers 2`. `No sign of life` means that a call of `seek` did not finish. `Encoding error` can mean that the picture has too much detail for a `--qp` of 10 or less. Use a higher one, or `--encoder ffmpeg`.
 
 A single line such as `WebGL context lost. Starting another browser.` or `The browser profile is still in use. Starting another browser.` is harmless. The missing frames are drawn by the new browser.
 
-### All 64 browser profiles are in use
+### All 64 browser profiles in ... are in use
 
 If no render is running, delete the [folder with the browser profiles](cli.md#environment).
 
@@ -118,6 +126,6 @@ If the message is about HEVC: many graphics cards can only encode H.264. Leave o
 ## It is slow
 
 - **`frameswarm doctor` shows `SwiftShader` or `llvmpipe` under `gpu`.** Chrome is drawing on the processor. Update the graphics driver. On Linux, try `--angle vulkan`.
-- **The encoder is `libx264`.** Then the processor encodes. `frameswarm doctor` shows whether the browser or ffmpeg have a hardware encoder.
+- **The encoder is `libx264`.** Then the processor encodes. `frameswarm doctor` shows whether the browser or ffmpeg has a hardware encoder.
 - **Only the first render is slow.** The shaders are being compiled. They are kept for the next time.
-- **The page is slow itself.** Measure the frames per second with `--workers 1`. [Writing a page](pages.md#speed) has the ways to make it faster.
+- **The page is slow itself.** Measure the frames per second with `--workers 1`. [Writing a page](pages.md#speed) explains how to make it faster.

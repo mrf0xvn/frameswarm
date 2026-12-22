@@ -48,7 +48,7 @@ The graphics driver then converts the colours, and drivers do not agree on how. 
 
 There is a keyframe every two seconds, always at the same places. Every part starts at one of them, and no frame refers to a frame before its keyframe. So parts from different browsers fit together as they are, and the structure of the video does not depend on the number of browsers.
 
-The MP4 writer is part of frameswarm. It puts the index at the front of the file, where players and upload services want it, and marks the video as BT.709 with video range.
+The MP4 writer is part of frameswarm. It puts the index at the front of the file, where players and upload services want it, and marks the video as BT.709 in limited range.
 
 ## Sound
 

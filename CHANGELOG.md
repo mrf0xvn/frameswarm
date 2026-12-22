@@ -10,7 +10,7 @@ The first version.
 - The page has its own clock, which follows the video, and random numbers that are the same in every browser.
 - `--loop` renders pages that animate themselves with `requestAnimationFrame`.
 - `--audio` adds a soundtrack, synchronised to the sample.
-- Every render compares frames of the finished file with the page.
+- By default, frames of the finished file are compared with the page.
 - If a browser crashes, a new one draws the missing frames.
 - `frameswarm check` finds frames that depend on other frames.
 - `frameswarm stills` saves single frames as pictures.

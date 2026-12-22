@@ -2,7 +2,7 @@
 
 Every file is a complete page. To render it, save the file and run its command. Most pages load a library from the internet.
 
-`canvas-2d.html`, `p5.html` and `physics.html` also play when you open them in a browser. The others show a frame when you call `seek(2)` in the console.
+`canvas-2d.html`, `p5.html` and `physics.html` also play when you open them in a browser. The others show a frame when you call `seek(2)` in the console. `lottie.html` needs a local web server for that.
 
 | Picture | What it shows | Command |
 | --- | --- | --- |

@@ -40,18 +40,22 @@ frameswarm asks your page to draw one frame at a time and turns the frames into 
 
 A video has `duration × fps` frames, rounded up. Frame 0 is at second 0.
 
-To watch the page in your own browser while you write it, add a loop that calls `seek`. frameswarm keeps this loop still:
+To watch the page in your own browser while you write it, add a loop that calls `seek`. `window.__frameswarm` is only there when frameswarm has opened the page, and frameswarm does not need the loop:
 
 ```js
-requestAnimationFrame(function play(now) {
-  window.seek((now / 1000) % window.duration);
-  requestAnimationFrame(play);
-});
+if (!window.__frameswarm) {
+  requestAnimationFrame(async function play(now) {
+    await window.ready;
+    const seconds = (now / 1000) % window.duration;
+    await window.seek(seconds, Math.floor(seconds * 30));
+    requestAnimationFrame(play);
+  });
+}
 ```
 
 ## Three rules
 
-Several browsers draw different parts of the video at the same time, so the page has to follow three rules. (With `--workers 1`, the first one does not apply.)
+Several browsers draw different parts of the video at the same time, so the page has to follow three rules. (With `--workers 1 --verify 0`, the first one does not apply.)
 
 1. **The same time always looks the same.** Nothing may be left over from another frame. If `seek(3)` turns a wheel, `seek(8)` has to turn it back.
 2. **Everything is on one canvas.** HTML on top of the canvas is not in the video. If you draw captions on a second canvas, [copy both into one](#a-caption-over-a-threejs-scene).
@@ -63,9 +67,9 @@ The first rule is easy to break by accident. This command finds the frames that 
 frameswarm check scene.html
 ```
 
-It draws 100 frames twice: in one browser each right after the frame before it, as in a video, and in another browser out of order. Then it lists the frames that came out differently, with the time and the place in the picture. `--frames 500` looks more closely. It compares the frames at a quarter of their width and height, so a small difference can go unnoticed.
+It draws 100 frames in two browsers. In the first, each comes right after the frame before it, as in a video. In the second, they come out of order. Then it lists the frames that differ, with the time and the place in the picture. `--frames 500` checks more frames. The comparison uses a quarter of the width and height, so a small difference can go unnoticed.
 
-Each browser also calls `seek` once at the start for a frame that is thrown away. If you count the calls, there are more than frames in the video.
+Each browser also calls `seek` once at the start for a frame that is thrown away. So `seek` is called more often than the video has frames.
 
 ## Time and random numbers
 
@@ -83,7 +87,7 @@ While the page loads, they stand at the start of the video. The date starts with
 These do not follow the video:
 
 - **Timers.** `setTimeout` and `setInterval` run normally, because pages use them to wait. Do not animate with them.
-- **Playing media and CSS animations.** A `<video>` that plays, an `AudioContext` and CSS transitions keep their own time. Draw [video clips](#video-clips) frame by frame instead.
+- **Playing media and CSS animations.** A `<video>` that plays, an `AudioContext` and CSS transitions keep their own time. [Video clips](#video-clips) shows how to draw a clip frame by frame.
 - **Web workers.** They have their own clock and random numbers.
 - **`crypto.getRandomValues()`** and `crypto.randomUUID()`. Use `Math.random()` instead.
 
@@ -211,24 +215,24 @@ p5.js looks for a translation file and does not find it. You can ignore the two 
 
 ### Video clips
 
-In `seek`, set the time of the clip, wait for the `seeked` event, and draw it. Use the middle of the frame, so that rounding cannot select the frame before:
+A `<video>` element sometimes shows the frame before the one you asked for, even after its `seeked` event. [Mediabunny](https://mediabunny.dev) decodes exactly the right one:
 
 ```js
-const clip = Object.assign(document.createElement('video'), { src: 'clip.mp4', muted: true, preload: 'auto' });
-window.ready = new Promise((resolve) => (clip.oncanplaythrough = resolve));
+import { ALL_FORMATS, CanvasSink, Input, UrlSource } from 'https://cdn.jsdelivr.net/npm/mediabunny@1/+esm';
+
+const input = new Input({ source: new UrlSource('clip.mp4'), formats: ALL_FORMATS });
+const clip = new CanvasSink(await input.getPrimaryVideoTrack());
 
 window.seek = async (seconds, frame) => {
-  const there = new Promise((resolve) => (clip.onseeked = resolve));
-  clip.currentTime = (frame + 0.5) / 30; // for a clip with 30 frames per second
-  await there;
-  context.drawImage(clip, 0, 0);
+  const { canvas } = await clip.getCanvas((frame + 0.5) / 30); // for a clip with 30 frames per second
+  context.drawImage(canvas, 0, 0);
 };
 ```
 
-The browser has to decode everything from the last keyframe on, for every frame. A copy of the clip in which every frame is a keyframe was drawn four times as fast:
+For every frame, the browser has to decode everything from the last keyframe on. A copy of the clip in which every frame is a keyframe was drawn about four times as fast:
 
 ```sh
-ffmpeg -i clip.mp4 -c:v libx264 -crf 16 -g 1 -an clip-for-seeking.mp4
+ffmpeg -i clip.mp4 -c:v libx264 -crf 16 -g 1 -an clip-keyframes.mp4
 ```
 
 ### Physics
@@ -239,6 +243,6 @@ A simulation needs `--loop --workers 1`. Advance it by the time that has passed,
 
 - **The first render of a page is slower.** The browsers keep the shaders they compile, so the second one starts faster.
 - **Do not read frames back.** `readPixels`, `getImageData` and `toBlob` in `seek` make the page wait for the GPU. If your function returns `canvas.toDataURL()` because it was written for a screenshot loop, you can leave it: frameswarm skips the work.
-- **Try other numbers of browsers.** If a page draws a frame in less than a millisecond, `--workers 2` is fastest, because then the encoder is the limit. If its JavaScript is slow, more browsers help, as long as there are processor cores for them. A clip of 10 seconds in which every frame took 125 ms was done in 38 seconds with one browser and in 10 seconds with six.
+- **Try other numbers of browsers.** If a page draws a frame in less than a millisecond, `--workers 2` is fastest, because then the encoder is the limit. If its JavaScript is slow, more browsers help, as long as there are processor cores for them. A clip of 10 seconds in which every frame took 125 ms was done in 38 seconds with one browser and in 10 seconds with `--workers 6`, although only five of them had work.
 - **Short clips with slow frames.** A clip of 10 seconds gets two browsers by default, so set `--workers` yourself. A browser draws at least one keyframe interval, which is two seconds long. That clip therefore keeps no more than five browsers busy. `--gop 15` makes the intervals shorter.
 - **2D canvases as textures** are slow in Chrome, but not in frameswarm. You do not have to do anything. [Benchmarks](benchmarks.md#what-limits-the-speed) has the numbers.
