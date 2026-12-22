@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frameswarm example: physics with Matter.js</title>
+<style>
+  body { margin: 0; background: #111 }
+</style>
+<canvas width="1920" height="1080"></canvas>
+<script src="https://cdn.jsdelivr.net/npm/matter-js@0.20.0/build/matter.min.js"></script>
+<script>
+  // In a simulation every frame follows from the one before, so one browser has to draw all of them in order:
+  //   frameswarm examples/physics.html --loop --workers 1 --duration 10
+  // Math.random() gives the same numbers every time, so the balls always fall the same way.
+  const { Engine, Bodies, Composite } = Matter;
+  const context = document.querySelector('canvas').getContext('2d');
+  const engine = Engine.create();
+  const wall = (x, y, width, height) => Bodies.rectangle(x, y, width, height, { isStatic: true });
+  const pegs = Array.from({ length: 45 }, (_, i) => Bodies.circle(240 + (i % 9) * 180 + (Math.floor(i / 9) % 2) * 90, 330 + Math.floor(i / 9) * 110, 15, { isStatic: true }));
+  const balls = Array.from({ length: 260 }, () => Bodies.circle(660 + Math.random() * 600, -100 - Math.random() * 3800, 15 + Math.random() * 18, { restitution: 0.55, friction: 0.02 }));
+  Composite.add(engine.world, [wall(960, 1120, 2200, 100), wall(-40, 0, 100, 9000), wall(1960, 0, 100, 9000), ...pegs, ...balls]);
+
+  const disc = ({ position: { x, y }, circleRadius }, color) => {
+    context.fillStyle = color;
+    context.beginPath();
+    context.arc(x, y, circleRadius, 0, 2 * Math.PI);
+    context.fill();
+  };
+
+  const STEP = 1000 / 120;
+  let simulated = performance.now();
+  requestAnimationFrame(function animate(now) {
+    requestAnimationFrame(animate);
+    for (; simulated < now; simulated += STEP) Engine.update(engine, STEP);
+    context.fillStyle = '#0b1020';
+    context.fillRect(0, 0, 1920, 1080);
+    pegs.forEach((peg) => disc(peg, '#43507a'));
+    balls.forEach((ball, i) => disc(ball, `hsl(${(222 + (i % 7) * 31) % 360} 85% 62%)`));
+  });
+</script>

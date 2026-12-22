@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frameswarm example: p5.js</title>
+<style>
+  body { margin: 0; background: #111 }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+<script>
+  // An ordinary sketch that knows nothing about frameswarm. Render it with:
+  //   frameswarm examples/p5.html --loop --duration 10
+  function setup() {
+    createCanvas(1920, 1080);
+    pixelDensity(1);
+    colorMode(HSB, 360, 100, 100, 1);
+    noFill();
+  }
+
+  function draw() {
+    const turn = (millis() / 10000) * TWO_PI;
+    background(225, 60, 10);
+    translate(width / 2, height / 2);
+    strokeWeight(3);
+    for (let ring = 0; ring < 46; ring++) {
+      stroke(215 - ring * 4, 78, 96, 0.75);
+      beginShape();
+      for (let i = 0; i < 180; i++) {
+        const angle = (i / 180) * TWO_PI;
+        const bump = noise(1.3 + cos(angle), 1.3 + sin(angle), 1 + ring * 0.035 + 0.5 * sin(turn));
+        const radius = 60 + ring * 9 + 260 * (bump - 0.5) * (0.4 + ring / 46);
+        vertex(cos(angle + turn * 0.25) * radius * 1.6, sin(angle + turn * 0.25) * radius);
+      }
+      endShape(CLOSE);
+    }
+  }
+</script>

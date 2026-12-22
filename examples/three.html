@@ -5,12 +5,12 @@
   body { margin: 0; background: #111 }
 </style>
 <script type="importmap">
-  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js" } }
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js" } }
 </script>
 <script type="module">
   import * as THREE from 'three';
 
-  const [width, height] = [1080, 1920];
+  const { innerWidth: width, innerHeight: height } = window; // see --size
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setSize(width, height);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;

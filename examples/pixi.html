@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frameswarm example: PixiJS</title>
+<style>
+  body { margin: 0; background: #111 }
+</style>
+<script type="module">
+  import { Application, Container, Graphics } from 'https://cdn.jsdelivr.net/npm/pixi.js@8.24.0/dist/pixi.min.mjs';
+
+  const app = new Application();
+  // autoStart: false keeps the ticker of PixiJS from drawing on its own.
+  await app.init({ width: 1920, height: 1080, background: '#0b1020', antialias: true, autoStart: false });
+  document.body.append(app.canvas);
+
+  const flower = new Container({ x: 960, y: 540 });
+  app.stage.addChild(flower);
+  const petals = Array.from({ length: 180 }, (_, i) => {
+    const petal = new Graphics().roundRect(-90, -26, 180, 52, 26).fill({ h: 24 + (i / 180) * 200, s: 88, l: 60, a: 0.5 });
+    petal.blendMode = 'add';
+    return flower.addChild(petal);
+  });
+
+  window.duration = 10;
+  window.seek = (seconds) => {
+    const turn = (seconds / window.duration) * 2 * Math.PI;
+    petals.forEach((petal, i) => {
+      const angle = i * 2.39996 + turn; // the golden angle, as in a sunflower
+      const radius = 33 * Math.sqrt(i) * (1 + 0.12 * Math.sin(turn * 3 + i * 0.05));
+      petal.position.set(Math.cos(angle) * radius * 1.55, Math.sin(angle) * radius);
+      petal.rotation = angle + turn * 2;
+      petal.scale.set(0.35 + 0.65 * Math.sin((i / 180) * Math.PI));
+    });
+    app.render();
+  };
+</script>

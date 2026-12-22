@@ -159,12 +159,15 @@ export class Chrome {
     return [product, ...new Set(cards)].join(', ');
   }
 
-  /** Asks Chrome to quit so that it flushes its shader cache, and kills it if it does not. */
+  /**
+   * Ends the browser. To quit in good order takes it 200 to 400 ms, and there is nothing to lose: the shaders it has
+   * compiled are on the disk by then.
+   */
   async close() {
-    this.cdp.send('Browser.close').catch(() => {});
-    const timer = setTimeout(() => this.process.kill('SIGKILL'), 5000);
+    this.process.kill('SIGKILL');
     await this.exited;
-    clearTimeout(timer);
+    // The browser's own children may take another second to go, and until then they hold on to its pipes, and those to us.
+    for (const pipe of this.process.stdio) pipe?.destroy();
   }
 }
 

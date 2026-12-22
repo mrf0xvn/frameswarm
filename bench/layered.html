@@ -1,0 +1,123 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frameswarm benchmark: a film with captions</title>
+<style>
+  body { margin: 0; background: #111 }
+</style>
+<canvas id="film" width="1920" height="1080"></canvas>
+<script type="importmap">
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js" } }
+</script>
+<script type="module">
+  // How animated shorts are made: a 3D scene whose characters have drawn faces, with captions, a panel of gauges and a
+  // vignette painted over it. Everything ends up on one 2D canvas.
+  import * as THREE from 'three';
+
+  const film = document.querySelector('#film').getContext('2d');
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(1920, 1080);
+  renderer.shadowMap.enabled = true;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#1b2a4a');
+  scene.fog = new THREE.Fog('#1b2a4a', 10, 34);
+  const camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.1, 80);
+  const sun = new THREE.DirectionalLight('#ffe0b8', 2.6);
+  sun.position.set(6, 10, 5);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12 });
+  scene.add(sun, new THREE.HemisphereLight('#a8c4ff', '#3a2a3a', 1.6));
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(40, 48), new THREE.MeshStandardMaterial({ color: '#35507a', roughness: 0.9 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  const ball = new THREE.SphereGeometry(0.62, 48, 32);
+  const body = new THREE.CapsuleGeometry(0.36, 0.7, 8, 24);
+  const people = Array.from({ length: 12 }, (_, i) => {
+    const face = Object.assign(document.createElement('canvas'), { width: 512, height: 256 }).getContext('2d');
+    const texture = new THREE.CanvasTexture(face.canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const person = new THREE.Group();
+    const head = new THREE.Mesh(ball, new THREE.MeshStandardMaterial({ map: texture, roughness: 0.6 }));
+    head.position.y = 1.75;
+    head.rotation.y = -Math.PI / 2;
+    const torso = new THREE.Mesh(body, new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(i / 12, 0.6, 0.5) }));
+    torso.position.y = 0.75;
+    for (const part of [head, torso]) part.castShadow = true;
+    person.add(head, torso);
+    person.position.set(((i % 6) - 2.5) * 1.7, 0, i < 6 ? 0 : -2.4);
+    scene.add(person);
+    return { person, face, texture };
+  });
+
+  const words = 'every word of the story appears right when somebody says it and leaves again before the next one is spoken'.split(' ');
+
+  window.duration = 60;
+  window.seek = (seconds) => {
+    for (const [i, { person, face, texture }] of people.entries()) {
+      const mood = Math.sin(seconds * 2 + i);
+      face.fillStyle = '#f4c9a0';
+      face.fillRect(0, 0, 512, 256);
+      face.fillStyle = '#1c1c28';
+      const blink = (seconds * 0.7 + i * 0.37) % 1 < 0.06 ? 0.1 : 1;
+      for (const x of [226, 286]) {
+        face.beginPath();
+        face.ellipse(x, 112, 9, 14 * blink, 0, 0, 7);
+        face.fill();
+      }
+      face.lineWidth = 7;
+      face.lineCap = 'round';
+      face.beginPath();
+      face.moveTo(232, 158);
+      face.quadraticCurveTo(256, 158 + 18 * mood, 280, 158);
+      face.stroke();
+      texture.needsUpdate = true;
+      person.position.y = Math.abs(Math.sin(seconds * 3 + i * 0.8)) * 0.35;
+      person.rotation.y = Math.sin(seconds + i) * 0.4;
+    }
+    camera.position.set(Math.sin(seconds * 0.2) * 5, 2.6, 11.5);
+    camera.lookAt(0, 1.1, -0.6);
+    renderer.render(scene, camera);
+
+    film.drawImage(renderer.domElement, 0, 0);
+    const shade = film.createRadialGradient(960, 520, 500, 960, 540, 1180);
+    shade.addColorStop(0, 'rgb(0 0 0 / 0%)');
+    shade.addColorStop(1, 'rgb(0 0 0 / 55%)');
+    film.fillStyle = shade;
+    film.fillRect(0, 0, 1920, 1080);
+
+    film.fillStyle = 'rgb(10 16 30 / 72%)';
+    film.beginPath();
+    film.roundRect(60, 56, 430, 196, 22);
+    film.fill();
+    film.font = '600 30px system-ui, sans-serif';
+    film.textAlign = 'left';
+    for (const [i, name] of ['AIR', 'WARMTH', 'HOPE'].entries()) {
+      const level = 0.5 + 0.5 * Math.sin(seconds * 0.5 + i * 2);
+      film.fillStyle = '#dfe8ff';
+      film.fillText(name, 90, 112 + i * 54);
+      for (let k = 0; k < 10; k++) {
+        film.fillStyle = k / 10 < level ? `hsl(${30 + i * 60} 90% 60%)` : 'rgb(255 255 255 / 14%)';
+        film.fillRect(250 + k * 22, 90 + i * 54, 17, 26);
+      }
+    }
+
+    const beat = seconds * 3;
+    const pop = 1 + 0.25 * Math.max(0, 1 - (beat % 1) * 6);
+    film.save();
+    film.translate(960, 900);
+    film.scale(pop, pop);
+    film.font = '900 104px system-ui, sans-serif';
+    film.textAlign = 'center';
+    film.lineJoin = 'round';
+    film.lineWidth = 26;
+    film.strokeStyle = '#000';
+    film.fillStyle = '#fff';
+    const word = words[Math.floor(beat) % words.length];
+    film.strokeText(word, 0, 0);
+    film.fillText(word, 0, 0);
+    film.restore();
+  };
+</script>

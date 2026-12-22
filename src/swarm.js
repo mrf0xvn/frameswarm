@@ -96,7 +96,7 @@ export class Swarm {
     if (++this.#crashes > MAX_CRASHES) {
       throw new Error(`The browsers keep dying (${error.message}). If memory or video memory is short, use fewer workers.`);
     }
-    this.options.log('warning', `${error.message}. Starting another browser.`);
+    this.options.log('warning', `${error.message.replace(/\.$/, '')}. Starting another browser.`);
   }
 
   /** @param {Worker} worker */

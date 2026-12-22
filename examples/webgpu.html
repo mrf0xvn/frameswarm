@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frameswarm example: WebGPU</title>
+<style>
+  body { margin: 0; background: #111 }
+</style>
+<canvas width="1920" height="1080"></canvas>
+<script type="module">
+  // 40,000 dots on a wavy sheet. The vertex shader works out where each of them is.
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) throw new Error('This browser has no WebGPU');
+  const device = await adapter.requestDevice();
+  const context = document.querySelector('canvas').getContext('webgpu');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  context.configure({ device, format });
+
+  const module = device.createShaderModule({ code: `
+    @group(0) @binding(0) var<uniform> turn: f32;
+    struct Dot { @builtin(position) position: vec4f, @location(0) corner: vec2f, @location(1) color: vec3f }
+    @vertex fn place(@builtin(vertex_index) index: u32, @builtin(instance_index) dot: u32) -> Dot {
+      let corner = vec2f(f32(index & 1), f32(index >> 1)) * 2.0 - 1.0;
+      let ground = (vec2f(f32(dot % 200), f32(dot / 200)) / 199.0 - vec2f(0.5, 0.0)) * vec2f(14.0, 12.0);
+      let height = sin(ground.x * 1.3 + turn) * cos(ground.y * 1.1 - turn * 2.0) + 0.5 * sin(length(ground) * 1.7 - turn * 3.0);
+      let depth = ground.y + 2.2;
+      let center = vec2f(ground.x, height * 0.42 - 1.35) / depth * vec2f(1.0, 1.7778) * 1.5;
+      let size = vec2f(0.0225, 0.04) / depth;
+      let warm = smoothstep(-0.7, 1.4, height);
+      let fade = exp(-depth * 0.16);
+      return Dot(vec4f(center + corner * size, 0.0, 1.0), corner, mix(vec3f(0.12, 0.35, 0.95), vec3f(1.0, 0.66, 0.18), warm) * fade);
+    }
+    @fragment fn paint(dot: Dot) -> @location(0) vec4f {
+      return vec4f(dot.color * smoothstep(1.0, 0.55, length(dot.corner)), 1.0);
+    }` });
+  const add = { srcFactor: 'one', dstFactor: 'one' };
+  const pipeline = device.createRenderPipeline({
+    layout: 'auto',
+    vertex: { module },
+    fragment: { module, targets: [{ format, blend: { color: add, alpha: add } }] },
+    primitive: { topology: 'triangle-strip' },
+  });
+  const turn = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: turn } }] });
+
+  window.duration = 10;
+  window.seek = (seconds) => {
+    device.queue.writeBuffer(turn, 0, new Float32Array([(seconds / window.duration) * 2 * Math.PI]));
+    const encoder = device.createCommandEncoder();
+    const view = context.getCurrentTexture().createView();
+    const pass = encoder.beginRenderPass({ colorAttachments: [{ view, clearValue: [0.02, 0.03, 0.08, 1], loadOp: 'clear', storeOp: 'store' }] });
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, group);
+    pass.draw(4, 40000);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+  };
+</script>

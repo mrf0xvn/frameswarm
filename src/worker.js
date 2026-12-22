@@ -147,12 +147,11 @@ export class Worker {
   /**
    * Draws a frame and returns the picture as RGBA.
    * @param {number} frame
-   * @param {{ width: number, height: number, lead: number }} options size of the picture, and how many of the frames before
-   *   it to draw first
+   * @param {{ width: number, height: number, after?: number }} options size of the picture, and a frame to draw first
    * @returns {Promise<Buffer>}
    */
-  glance(frame, { width, height, lead }) {
-    return this.#request('still', { type: 'glance', frame, width, height, lead });
+  glance(frame, { width, height, after }) {
+    return this.#request('still', { type: 'glance', frame, width, height, after });
   }
 
   /**
@@ -166,7 +165,6 @@ export class Worker {
     return this.#request('verified', { type: 'verify', frame, codec, description: description.toString('base64'), chunks });
   }
 
-  /** Lets the browser exit on its own terms, because that is when it saves the shaders it compiled. */
   close() {
     this.#closing ??= (async () => {
       clearTimeout(this.#watchdog);

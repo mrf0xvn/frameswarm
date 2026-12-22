@@ -1,0 +1,83 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frameswarm benchmark: a heavy scene</title>
+<style>
+  body { margin: 0; background: #111 }
+</style>
+<script type="importmap">
+  { "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
+  } }
+</script>
+<script type="module">
+  // What real scenes look like: 2,000 separate objects, shadows, six lights and bloom. The drawing is the slow part here,
+  // not the encoding.
+  import * as THREE from 'three';
+  import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+  import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+  import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+  import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+  const { innerWidth: width, innerHeight: height } = window;
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(width, height);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+  document.body.append(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#070a18');
+  scene.fog = new THREE.FogExp2('#070a18', 0.034);
+  const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 120);
+  const moon = new THREE.DirectionalLight('#9fb8ff', 1.4);
+  moon.position.set(14, 26, 8);
+  moon.castShadow = true;
+  moon.shadow.mapSize.set(2048, 2048);
+  Object.assign(moon.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24 });
+  scene.add(moon, new THREE.HemisphereLight('#4a64c8', '#1a0f22', 0.5));
+  const lamps = Array.from({ length: 4 }, (_, i) => new THREE.PointLight(['#ff8a2c', '#ff9f3c', '#ff5f3c', '#ffb060'][i], 110, 26));
+  scene.add(...lamps);
+
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ color: '#141a33', roughness: 0.55 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  const walls = Array.from({ length: 24 }, (_, i) => new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(0.62, 0.35, 0.16 + i * 0.012), roughness: 0.7 }));
+  const windows = Array.from({ length: 8 }, (_, i) => new THREE.MeshStandardMaterial({ color: '#000', emissive: new THREE.Color().setHSL(0.05 + i * 0.01, 1, 0.5), emissiveIntensity: 1.7 }));
+  const towers = [];
+  for (let i = 0; i < 1000; i++) {
+    const x = (i % 40) - 19.5;
+    const z = Math.floor(i / 40) - 12;
+    const tower = new THREE.Mesh(box, walls[(i * 7) % walls.length]);
+    const crown = new THREE.Mesh(box, windows[(i * 5) % windows.length]);
+    tower.castShadow = tower.receiveShadow = true;
+    tower.position.set(x * 1.25, 0, z * 1.25);
+    tower.add(crown);
+    crown.scale.set(1.04, 0.05, 1.04);
+    scene.add(tower);
+    towers.push(tower);
+  }
+
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(width, height), 0.4, 0.5, 0.75));
+  composer.addPass(new OutputPass());
+
+  window.duration = 60;
+  window.seek = (seconds) => {
+    const turn = (seconds / 20) * Math.PI * 2;
+    towers.forEach((tower, i) => {
+      const { x, z } = tower.position;
+      const wave = Math.sin(Math.hypot(x, z) * 0.55 - turn * 3) + Math.sin(x * 0.4 + turn * 2) + Math.cos(z * 0.5 - turn);
+      tower.scale.set(0.82, 0.7 + (i % 5) * 0.35 + Math.max(0, wave) * 1.3, 0.82);
+      tower.children[0].position.y = 0.72 + 0.2 * Math.sin(turn * 4 + i);
+    });
+    lamps.forEach((lamp, i) => lamp.position.set(Math.cos(turn + i * 1.57) * 13, 6.5, Math.sin(turn * 2 + i * 1.57) * 10));
+    camera.position.set(Math.sin(turn) * 25, 11 + 3 * Math.sin(turn * 2), Math.cos(turn) * 25);
+    camera.lookAt(0, 1.6, 0);
+    composer.render();
+  };
+</script>

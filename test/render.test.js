@@ -102,7 +102,7 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
 
   test('frames lost with a dying browser are rendered again', async () => {
     const log = [];
-    const options = { page: page('via=webgl&crash=130&duration=8'), out, size, angle, workers: 2, gop: 20 };
+    const options = { page: page('via=webgl&crash=90&duration=8'), out, size, angle, workers: 2, gop: 20 };
     const result = await render({ ...options, onlog: (level, text) => log.push(`${level}: ${text}`) });
     assert.equal(result.frames, 240);
     check(0, 240);
@@ -123,9 +123,18 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     });
   }
 
-  test('a page with nothing but an animation loop', async () => {
-    await render({ page: page('via=loop&duration=4'), out, size, angle, workers: 3, gop: 20, loop: true, ...quiet });
-    check(0, 120);
+  for (const via of ['loop', 'async loop']) {
+    test(`a page with nothing but an animation loop (${via})`, async () => {
+      await render({ page: page(`via=${via}&duration=4`), out, size, angle, workers: 3, gop: 20, loop: true, ...quiet });
+      check(0, 120);
+    });
+  }
+
+  test('a page may throw away a WebGL context of its own', async () => {
+    const log = [];
+    await render({ page: page('probe&duration=1'), out, size, angle, workers: 1, onlog: (level, text) => log.push(`${level}: ${text}`) });
+    check(0, 30);
+    assert.deepEqual(log.filter((line) => /lost/.test(line)), []);
   });
 
   test('a page where every frame builds on the one before', async () => {
@@ -203,15 +212,13 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     for (const file of files) assert.equal((await readFile(file)).toString('latin1', 1, 4), 'PNG');
   });
 
-  test('random numbers are the same in every browser, and whichever frame came before', async () => {
-    const moments = upTo(8).map((n) => n / 4);
-    const pictures = async (name, workers, order) => {
-      const files = await stills({ page: page('via=random'), times: order, out: join(folder, name), workers, size, angle, ...quiet });
-      return Promise.all(files.sort().map(async (file) => (await readFile(file)).toString('base64')));
-    };
-    const forwards = await pictures('forwards', 1, moments);
-    const backwards = await pictures('backwards', 2, moments.toReversed());
-    assert.equal(new Set(forwards).size, 8, 'every frame has numbers of its own');
-    assert.ok(forwards.every((picture, i) => picture === backwards[i]));
-  });
+  for (const query of ['via=random', 'via=random&late']) {
+    test(`random numbers are the same in every browser, and whichever frame came before (${query})`, async () => {
+      const { frames, different } = await compare({ page: page(`${query}&duration=4`), size, angle, frames: 20, ...quiet });
+      assert.deepEqual({ frames, different }, { frames: 20, different: [] });
+      const files = await stills({ page: page(query), times: upTo(8), out: join(folder, 'random'), size, angle, ...quiet });
+      const pictures = await Promise.all(files.map(async (file) => (await readFile(file)).toString('base64')));
+      assert.equal(new Set(pictures).size, 8, 'every frame has numbers of its own');
+    });
+  }
 });

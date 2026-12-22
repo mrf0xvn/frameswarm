@@ -7,6 +7,7 @@
   // Frame number in binary: 16 squares, white is 1. The background moves so that every frame has something to encode.
   // ?via= chooses how the page hands over its picture, see the cases in render.test.js.
   const query = new URLSearchParams(location.search);
+  if (query.has('probe')) document.createElement('canvas').getContext('webgl').getExtension('WEBGL_lose_context').loseContext(); // as PixiJS does
   const via = query.get('via') ?? 'dom';
   let canvas = document.querySelector('canvas');
   if (via === 'returned' || via === 'offscreen') canvas.remove();
@@ -40,13 +41,13 @@
         fill((bit % 8) * 40, 40 + Math.floor(bit / 8) * 80, 40, 80, on, on, on);
       }
     };
-    if (query.has('crash') && !localStorage.crashed) {
+    if (query.has('crash')) {
+      // The browser that takes over starts shortly before this frame, and gets past it.
       const steady = draw;
+      let drawn = 0;
       draw = (seconds, frame) => {
         steady(seconds, frame);
-        if (frame !== Number(query.get('crash'))) return;
-        localStorage.crashed = 1;
-        gl.getExtension('WEBGL_lose_context').loseContext();
+        if (++drawn > 60 && frame === Number(query.get('crash'))) canvas.dispatchEvent(new WebGLContextEvent('webglcontextlost')); // what the browser does when the driver gives up
       };
     }
   }
@@ -60,9 +61,11 @@
   }
 
   if (via === 'random') {
-    // Stars that are placed while the page loads and twinkle differently in every frame.
-    const stars = Array.from({ length: 200 }, () => [Math.random() * 320, Math.random() * 240]);
+    // Stars that are placed while the page loads, or with the first frame, and twinkle differently in every frame.
+    const scatter = () => Array.from({ length: 200 }, () => [Math.random() * 320, Math.random() * 240]);
+    let stars = query.has('late') ? null : scatter();
     draw = () => {
+      stars ??= scatter();
       context.clearRect(0, 0, 320, 240);
       for (const [x, y] of stars) {
         context.fillStyle = `rgb(${255 * Math.random()} 255 255)`;
@@ -80,7 +83,7 @@
     date: () => count(Date.now() - opened.date),
     calendar: () => count(new Date() - opened.calendar),
     // Starts with the first frame that is drawn, as THREE.Clock does.
-    stopwatch: () => count(performance.now() - (started ??= performance.now())),
+    stopwatch: () => count(performance.now() - (started ||= performance.now())),
     // Waits for time to pass. With a clock that stands still this would take forever.
     patient: () => {
       const start = performance.now();
@@ -127,10 +130,16 @@
       return new Promise((resolve) => requestAnimationFrame(resolve));
     };
   } else if (via === 'loop') {
-    // No function to call at all: the page animates itself.
+    // No function to call at all: the page animates itself. The first animation frame comes one frame after the start.
     requestAnimationFrame(function animate(milliseconds) {
       requestAnimationFrame(animate);
-      draw(milliseconds / 1000, count(milliseconds));
+      draw(milliseconds / 1000, count(milliseconds) - 1);
+    });
+  } else if (via === 'async loop') {
+    // The next turn is asked for only when this one is done, as in p5.js 2.
+    requestAnimationFrame(async function animate(milliseconds) {
+      await later(() => draw(milliseconds / 1000, count(milliseconds) - 1));
+      requestAnimationFrame(animate);
     });
   } else if (via === 'steps') {
     // Every frame builds on the one before.

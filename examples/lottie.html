@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frameswarm example: Lottie</title>
+<style>
+  body { margin: 0; background: #111 }
+  #stage { width: 1920px; height: 1080px }
+</style>
+<div id="stage"></div>
+<script src="https://cdn.jsdelivr.net/npm/lottie-web@5.13.0/build/player/lottie_canvas.min.js"></script>
+<script>
+  const animation = lottie.loadAnimation({
+    container: document.querySelector('#stage'),
+    renderer: 'canvas',
+    path: 'lottie.json',
+    autoplay: false,
+  });
+
+  window.ready = new Promise((resolve) => {
+    animation.addEventListener('DOMLoaded', () => {
+      window.duration = animation.getDuration();
+      resolve();
+    });
+  });
+  window.seek = (seconds) => animation.goToAndStop(seconds * 1000);
+</script>

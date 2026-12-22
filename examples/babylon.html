@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frameswarm example: Babylon.js</title>
+<style>
+  body { margin: 0; background: #111 }
+</style>
+<canvas width="1920" height="1080"></canvas>
+<script src="https://cdn.jsdelivr.net/npm/babylonjs@9.40.0/babylon.js"></script>
+<script>
+  const engine = new BABYLON.Engine(document.querySelector('canvas'), true);
+  const scene = new BABYLON.Scene(engine);
+  scene.clearColor = BABYLON.Color4.FromHexString('#0d1224ff');
+  const camera = new BABYLON.ArcRotateCamera('camera', 0, 1.05, 13, BABYLON.Vector3.Zero(), scene);
+  camera.fov = 0.7;
+  new BABYLON.HemisphericLight('sky', new BABYLON.Vector3(0, 1, 0), scene).intensity = 0.55;
+  const lamp = new BABYLON.PointLight('lamp', new BABYLON.Vector3(4, 7, -5), scene);
+  lamp.intensity = 0.9;
+
+  const tiles = [];
+  for (let x = -6; x <= 6; x++) {
+    for (let z = -6; z <= 6; z++) {
+      const tile = BABYLON.MeshBuilder.CreateBox('tile', { width: 0.62, depth: 0.62, height: 1 }, scene);
+      tile.material = new BABYLON.StandardMaterial('paint', scene);
+      tile.material.specularColor = new BABYLON.Color3(0.25, 0.25, 0.25);
+      tile.position.set(x * 0.7, 0, z * 0.7);
+      tiles.push(tile);
+    }
+  }
+
+  window.duration = 10;
+  window.ready = scene.whenReadyAsync(); // Babylon.js compiles shaders in the background and draws nothing until they are done
+  window.seek = (seconds) => {
+    const turn = (seconds / window.duration) * 2 * Math.PI;
+    for (const tile of tiles) {
+      const wave = 0.5 + 0.5 * Math.sin(Math.hypot(tile.position.x, tile.position.z) * 1.6 - turn * 3);
+      tile.scaling.y = 0.25 + 2 * wave;
+      BABYLON.Color3.HSVtoRGBToRef(222 - 185 * wave, 0.75, 0.95, tile.material.diffuseColor);
+    }
+    camera.alpha = turn;
+    scene.render();
+  };
+</script>

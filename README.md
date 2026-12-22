@@ -81,7 +81,7 @@ frameswarm doctor                                       # what this machine can 
 | `--audio` | adds a soundtrack, in step with the picture to the sample |
 | `--size` | size of the browser window; the video has the size of the canvas |
 | `--loop` | the page has no `seek` function and animates itself |
-| `--workers` | browsers side by side, up to 6 by default. More memory, more speed, until the GPU is full |
+| `--workers` | browsers side by side. By default 2 to 6, depending on the length of the video and the processor |
 | `--verify` | how many frames of the finished file to compare with the page |
 | `--encoder` | `auto`, `browser`, `ffmpeg`, or an ffmpeg encoder such as `libx264` |
 

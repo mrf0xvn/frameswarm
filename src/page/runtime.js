@@ -40,34 +40,102 @@
 
   // Pages written for a screenshot loop return canvas.toDataURL() from their frame function. That encode is the
   // slowest part of such a loop and nothing here needs it: take note of the canvas and skip the work.
-  const { toDataURL, getContext } = HTMLCanvasElement.prototype;
+  const { toDataURL } = HTMLCanvasElement.prototype;
   HTMLCanvasElement.prototype.toDataURL = function (...args) {
     if (!seeking) return toDataURL.apply(this, args);
     returned = this;
     return 'data:,';
   };
 
-  // A lost WebGL context keeps "working" and draws nothing. Report it so that the frames are rendered again elsewhere.
-  HTMLCanvasElement.prototype.getContext = function (...args) {
-    const context = getContext.apply(this, args);
-    if (context && /^webgl/.test(args[0]) && !this.__frameswarmWatched) {
-      Object.defineProperty(this, '__frameswarmWatched', { value: true });
-      this.addEventListener('webglcontextlost', () => tell({ type: 'crashed', message: 'WebGL context lost' }));
-    }
-    return context;
-  };
+  // When the graphics driver gives up, WebGL and WebGPU keep "working" and draw nothing. Report it, so that the frames are
+  // rendered again elsewhere. Pages also throw contexts away themselves, for example after trying out what WebGL can do.
+  const watched = new WeakSet();
+  const discarded = new WeakSet();
+  /** The 2D context of every canvas that has one. */
+  const flat = new WeakMap();
+  for (const { prototype } of [HTMLCanvasElement, OffscreenCanvas]) {
+    const { getContext } = prototype;
+    prototype.getContext = function (...args) {
+      const context = getContext.apply(this, args);
+      if (context && args[0] === '2d') flat.set(this, context);
+      if (context && /^webgl/.test(args[0]) && !watched.has(this)) {
+        watched.add(this);
+        this.addEventListener('webglcontextlost', () => discarded.has(this) || tell({ type: 'crashed', message: 'WebGL context lost' }));
+      }
+      return context;
+    };
+  }
+  for (const { prototype } of [WebGLRenderingContext, WebGL2RenderingContext]) {
+    const { getExtension } = prototype;
+    prototype.getExtension = function (name) {
+      const extension = getExtension.call(this, name);
+      if (extension?.loseContext && !Object.hasOwn(extension, 'loseContext')) {
+        const { loseContext } = extension;
+        extension.loseContext = () => {
+          discarded.add(this.canvas);
+          loseContext.call(extension);
+        };
+      }
+      return extension;
+    };
+  }
+  if (typeof GPUAdapter !== 'undefined') {
+    const { requestDevice } = GPUAdapter.prototype;
+    GPUAdapter.prototype.requestDevice = async function (...args) {
+      const device = await requestDevice.apply(this, args);
+      device.lost.then(({ reason }) => reason === 'destroyed' || tell({ type: 'crashed', message: 'WebGPU device lost' }));
+      return device;
+    };
+  }
+
+  // ---------- 2D canvases as textures ----------
+
+  // Faces and captions are often painted on a small 2D canvas and put into a scene as a texture. Chrome keeps the canvas
+  // on the graphics card. Copying it into a texture is quick there, but not if the texture is in sRGB, as pictures are in
+  // three.js: then Chrome reads the canvas back, converts it and uploads it again, 10 ms for 512 x 512 pixels. From
+  // ordinary memory it takes 2 ms. Chrome moves a canvas there for good when it has been read a few times.
+  const SRGB8 = 0x8c41;
+  const SRGB8_ALPHA8 = 0x8c43;
+  const READS = 3;
+  const srgb = new WeakSet();
+  const moved = new WeakSet();
+  function moveToMemory(source) {
+    const context = flat.get(source);
+    if (!context || moved.has(source)) return;
+    moved.add(source);
+    for (let i = 0; i < READS; i++) context.getImageData(0, 0, 1, 1);
+  }
+  const isSrgb = (format) => format === SRGB8_ALPHA8 || format === SRGB8;
+  const { texStorage2D, texImage2D, texSubImage2D } = WebGL2RenderingContext.prototype;
+  Object.assign(WebGL2RenderingContext.prototype, {
+    texStorage2D(target, levels, format, ...size) {
+      if (target === this.TEXTURE_2D && isSrgb(format)) srgb.add(this.getParameter(this.TEXTURE_BINDING_2D));
+      return texStorage2D.call(this, target, levels, format, ...size);
+    },
+    texImage2D(...args) {
+      if (isSrgb(args[2])) moveToMemory(args.at(-1));
+      return texImage2D.apply(this, args);
+    },
+    texSubImage2D(...args) {
+      const source = args.at(-1);
+      if (flat.has(source) && args[0] === this.TEXTURE_2D && srgb.has(this.getParameter(this.TEXTURE_BINDING_2D))) moveToMemory(source);
+      return texSubImage2D.apply(this, args);
+    },
+  });
 
   // ---------- time and chance ----------
 
   // Several browsers draw one video, each of them faster than it plays, so the clock of the machine means nothing to the
-  // page. It gets one of its own, which stands at zero while the page loads and then always at the frame being drawn.
+  // page. It gets one of its own, which stands at the start while the page loads and then always at the frame being drawn.
   // Only timers stay real, because pages wait for things with them.
   const machine = {
     now: performance.now.bind(performance),
     requestAnimationFrame: window.requestAnimationFrame.bind(window),
   };
+  /** A microsecond instead of zero, because many pages take zero for "not started yet": `if (!start) start = performance.now()` */
+  const START = 0.001;
   /** Milliseconds since the start of the video. */
-  let time = 0;
+  let time = START;
   /** The date at the start of the video, the same in every browser. */
   let epoch = 0;
 
@@ -111,21 +179,25 @@
     else nextTask().then(wake); // no need to keep pace with the screen any more
   }
 
-  /** One turn of the page's animation loop. */
+  /** One turn of the page's animation loop. Returns what its callbacks returned. */
   function animate() {
     const start = time;
-    for (const [which, callback] of [...callbacks]) if (callbacks.delete(which)) callback(start);
+    return [...callbacks].map(([which, callback]) => (callbacks.delete(which) ? callback(start) : undefined));
   }
 
   /** With --loop this takes the place of the seek function. */
   function turnLoop() {
     if (!callbacks.size) throw new Error('The animation loop of the page has ended');
-    animate();
+    const results = animate();
+    return results.some(isPromise) ? Promise.all(results) : undefined;
   }
+
+  const isPromise = (value) => typeof value?.then === 'function';
 
   // The same goes for random numbers, or the stars of a page would jump wherever another browser takes over. There is one
   // sequence for the loading of the page and one for each frame. (The generator is mulberry32.)
-  let random = 0x2f6e2b1;
+  const SEED = 0x2f6e2b1;
+  let random = SEED;
   Math.random = () => {
     random = (random + 0x6d2b79f5) | 0;
     let bits = Math.imul(random ^ (random >>> 15), random | 1);
@@ -201,7 +273,7 @@
     const deadline = machine.now() + config.loadTimeout;
     for (;;) {
       const { ready } = window;
-      if (typeof ready?.then === 'function') {
+      if (isPromise(ready)) {
         const timeout = new Promise((_, fail) => setTimeout(() => fail(late('window.ready is still pending')), config.loadTimeout));
         await Promise.race([ready, timeout]);
       }
@@ -217,18 +289,21 @@
     }
   }
 
-  /** Draws a frame. `clock` is the time on the page's clock in milliseconds, if it is not that of the frame. */
-  async function draw(index, clock) {
+  /**
+   * Draws a frame. A page may start its own clock with the first frame it draws, or scatter its stars. So for `rehearsal`,
+   * the first drawing of a browser, which nobody sees, time and chance are the same in every browser.
+   */
+  async function draw(index, rehearsal = false) {
     const frame = config.base + index;
     const seconds = (frame * config.fps.den) / config.fps.num;
-    time = clock ?? seconds * 1000;
-    random = Math.imul(Math.round(frame) + 1, 0x9e3779b1); // far away from the sequences of the frames around it
+    time = rehearsal ? START : START + (seconds + loopDelay()) * 1000;
+    random = rehearsal ? SEED : Math.imul(Math.round(frame) + 1, 0x9e3779b1); // far away from the sequences of the frames around it
     loading = false;
     seeking = resting = true;
     try {
       const result = seek(seconds, frame);
-      if (typeof result?.then === 'function') {
-        resting = false; // it may be waiting for an animation frame
+      if (isPromise(result)) {
+        resting = Boolean(config.loop); // a seek function may be waiting for an animation frame
         if (callbacks.size) wakeLoop();
         await result;
       }
@@ -239,6 +314,9 @@
       resting = true;
     }
   }
+
+  /** The first animation frame of a page comes a little after it has loaded. p5.js draws nothing before that. */
+  const loopDelay = () => (config.loop ? config.fps.den / config.fps.num : 0);
 
   // ---------- one pass over the canvas on the GPU ----------
 
@@ -523,9 +601,13 @@
     socket.send(bytes);
   }
 
-  /** Draws a frame, after `lead` frames that come before it in the video, and sends a small copy of the picture. */
-  async function glance({ frame, lead, width, height }) {
-    for (let i = Math.min(lead, frame); i >= 0; i--) await draw(frame - i);
+  /** Draws a frame, if asked to after another one, and sends a small copy of the picture. */
+  async function glance({ frame, after, width, height }) {
+    if (after !== undefined) {
+      await draw(after);
+      await nextTask(); // as in a render, where no two frames are drawn in one go
+    }
+    await draw(frame);
     canvas = findCanvas();
     const bytes = packet(STILL, 0, 0, width * height * 4);
     bytes.set(readPixels(width, height), HEADER);
@@ -567,20 +649,25 @@
     canvas = findCanvas();
     const { width, height } = canvas;
     const data = readPixels(width, height);
-    const sums = [0, 0, 0];
+    let [red, green, blue] = [0, 0, 0];
     const across = Math.ceil(width / BLOCK);
     const blocks = new Float64Array(across * Math.ceil(height / BLOCK)); // sums of squared errors
     for (let y = 0, i = 0; y < height; y++) {
+      const row = Math.floor(y / BLOCK) * across;
       let at = planes[0].offset + y * planes[0].stride;
       for (let x = 0; x < width; x++, i += 4, at++) {
-        const want = toYuv(data[i], data[i + 1], data[i + 2]);
-        sums[0] += want[0];
-        sums[1] += want[1];
-        sums[2] += want[2];
-        blocks[Math.floor(y / BLOCK) * across + Math.floor(x / BLOCK)] += (bytes[at] - want[0]) ** 2;
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        red += r;
+        green += g;
+        blue += b;
+        const error = bytes[at] - 16 - (219 / 255) * (0.2126 * r + 0.7152 * g + 0.0722 * b);
+        blocks[row + ((x / BLOCK) | 0)] += error * error;
       }
     }
     const count = width * height;
+    const wanted = toYuv(red / count, green / count, blue / count); // the conversion is linear, so averages may go through it
     const averages = planes.map(({ offset, stride, step }, k) => {
       const [columns, rows] = k ? [width / 2, height / 2] : [width, height];
       let sum = 0;
@@ -593,7 +680,7 @@
       type: 'verified',
       psnr: decibels(blocks.reduce((a, b) => a + b), count),
       worst: { psnr: decibels(blocks[worst], BLOCK * BLOCK), x: (worst % across) * BLOCK, y: Math.floor(worst / across) * BLOCK },
-      shift: Math.max(...averages.map((average, k) => Math.abs(average - sums[k] / count))),
+      shift: Math.max(...averages.map((average, k) => Math.abs(average - wanted[k]))),
     });
   }
 
@@ -726,12 +813,10 @@
     if (!config.raw) warmUp();
     await waitUntilReady();
     // The first drawing finds the canvas. Draw where this worker is going to start, so that nothing is compiled for nothing.
-    // But let the clock say zero: a page may start its own clock with the first frame, and has to do so at the same time
-    // in every browser.
     const duration = pageDuration();
     const seconds = config.duration ?? duration;
     const frames = seconds ? Math.max(0, (seconds * config.fps.num) / config.fps.den - (config.duration ? 0 : config.base)) : 0;
-    await draw(Math.floor((config.share * frames) / config.gop) * config.gop, 0);
+    await draw(Math.floor((config.share * frames) / config.gop) * config.gop, true);
     canvas = findCanvas();
     if (canvas.width % 2 || canvas.height % 2) throw new Error(`The canvas is ${canvas.width}x${canvas.height}. Video needs an even width and height.`);
     if (!config.raw && (canvas.width !== innerWidth || canvas.height !== innerHeight || encoder.state !== 'configured')) {

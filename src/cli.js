@@ -46,7 +46,7 @@ Page
       --root <folder>       folder to serve, if the page loads files from outside its own
 
 Machine
-      --workers <n>         browsers side by side
+      --workers <n>         browsers side by side; by default 2 to 6, depending on the length and the processor
       --encoder <name>      auto (default), browser, ffmpeg, or an ffmpeg encoder such as libx264
       --chrome <file>       browser executable, also CHROME in the environment
       --angle <backend>     d3d11, metal, gl, vulkan, swiftshader ...

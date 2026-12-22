@@ -5,8 +5,12 @@ import { Swarm } from './swarm.js';
 const SCALE = 4;
 /** Drawing the same thing twice can move a colour by a step or two, */
 const TOLERANCE = 3;
-/** and now and then a pixel by a little more. So what goes beyond the tolerance has to add up to this, over the whole picture. */
-const NOTICEABLE = 16;
+/**
+ * and some graphics cards do not smooth edges the same way every time, even for the same commands. So what goes beyond the
+ * tolerance has to add up to this, over the whole picture. Such noise adds up to 40 at most, an object that is out of
+ * place to hundreds or thousands.
+ */
+const NOTICEABLE = 64;
 
 /**
  * @typedef {object} Difference
@@ -41,9 +45,13 @@ export async function check({ page, frames = 100, fps: rate = 30, duration, time
     const small = { width: Math.ceil(info.width / SCALE), height: Math.ceil(info.height / SCALE) };
     const [one, other] = await Promise.all(
       [sample, shuffle(sample)].map(async (order, i) => {
+        const { worker } = browsers[i];
         /** @type {Map<number, Buffer>} */
         const pictures = new Map();
-        for (const frame of order) pictures.set(frame, await browsers[i].worker.glance(frame, { ...small, lead: i ? 0 : 1 }));
+        for (const frame of order) {
+          const after = i === 0 && frame > 0 ? frame - 1 : undefined;
+          pictures.set(frame, await worker.glance(frame, { ...small, after }));
+        }
         return pictures;
       }),
     );
