@@ -66,10 +66,10 @@ function heard(file) {
   return { peaks, length: samples.length };
 }
 
-/** Presentation times of the frames in milliseconds. */
+/** Presentation times of the frames in microseconds. */
 function times(file) {
   const { stdout } = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', file]);
-  return stdout.toString().trim().split(/\s+/).map((line) => Math.round(parseFloat(line) * 1000));
+  return stdout.toString().trim().split(/\s+/).map((line) => Math.round(parseFloat(line) * 1e6));
 }
 
 const upTo = (count, first = 0) => Array.from({ length: count }, (_, i) => first + i);
@@ -129,9 +129,10 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
   });
 
   test('raw frames through ffmpeg', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
-    const result = await render({ page: page('duration=5'), out, size, angle, workers: 3, gop: 15, encoder: 'libx264', ...quiet });
+    const result = await render({ page: page('duration=5'), out, size, angle, workers: 3, gop: 7, fps: 29.97, encoder: 'libx264', ...quiet });
     assert.equal(result.encoder, 'libx264');
     check(0, 150);
+    assert.deepEqual(times(out), upTo(150).map((frame) => Math.round((frame * 1001e6) / 30000)), 'the joints do not show in the timing');
     assert.deepEqual(await readdir(folder), ['out.mp4'], 'nothing is left behind');
   });
 
@@ -147,7 +148,7 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
       peaks.forEach((peak, i) => assert.ok(Math.abs(peak - inside[i]) <= 1, `${encoder}: a click at ${inside[i]} is heard at ${peak}`));
       assert.ok(length <= 4 * RATE + 1024, 'the sound ends with the picture');
       check(0, 120);
-      assert.deepEqual(times(out), upTo(120).map((frame) => Math.round((frame * 1000) / 30)), 'evenly spaced frames');
+      assert.deepEqual(times(out), upTo(120).map((frame) => Math.round((frame * 1e6) / 30)), 'evenly spaced frames');
     }
     await rm(audio);
   });

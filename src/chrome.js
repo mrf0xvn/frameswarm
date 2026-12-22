@@ -83,6 +83,9 @@ export function mergeFeatures(switches) {
   return merged;
 }
 
+/** Chrome refuses to run on this machine the way it was started. Trying again would not help. */
+export class SetupError extends Error {}
+
 export class Chrome {
   /**
    * @param {import('node:child_process').ChildProcess} process
@@ -112,12 +115,21 @@ export class Chrome {
     const [, , , out, input] = child.stdio;
     const cdp = new Cdp(/** @type {any} */ (out), /** @type {any} */ (input));
     const chrome = new Chrome(child, cdp);
-    const failed = new Promise((_, reject) => {
-      child.once('error', reject);
-      child.once('exit', (code) => reject(new Error(`Chrome exited with code ${code} while starting\n${stderr.trim()}`)));
+    const gone = new Promise((resolve) => {
+      child.once('error', resolve);
+      child.once('exit', (code) => resolve(new Error(`Chrome exited with code ${code} while starting\n${stderr.trim()}`)));
     });
-    await Promise.race([cdp.send('Browser.getVersion'), failed]);
-    failed.catch(() => {});
+    const failed = gone.then((error) => Promise.reject(error));
+    try {
+      await Promise.race([cdp.send('Browser.getVersion'), failed]);
+    } catch (error) {
+      // The pipe breaks a moment before the process ends, and only then is it known why.
+      const reason = await Promise.race([gone, new Promise((resolve) => setTimeout(resolve, 1000, error))]);
+      if (/no-sandbox|no usable sandbox/i.test(stderr)) {
+        throw new SetupError('Chrome cannot start its sandbox. It never can as root, and often not in a container. If you trust the page, add --chrome-arg=--no-sandbox.');
+      }
+      throw reason;
+    }
     return chrome;
   }
 

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { Chrome, describeException } from './chrome.js';
+import { Chrome, describeException, SetupError } from './chrome.js';
 import { acquireProfile } from './profile.js';
 
 const RUNTIME = await readFile(new URL('./page/runtime.js', import.meta.url), 'utf8');
@@ -256,6 +256,7 @@ async function launch({ executable, slot, angle, args }) {
   try {
     return { profile, chrome: await Chrome.launch({ executable, profile: profile.dir, angle, args }) };
   } catch (error) {
+    if (error instanceof SetupError) throw error;
     // Most likely a stray browser still uses this profile. Keep it locked, so that the next attempt takes another one.
     throw new CrashError(/** @type {Error} */ (error).message);
   }

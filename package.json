@@ -38,8 +38,7 @@
   "scripts": {
     "check": "tsc -p tsconfig.json",
     "types": "tsc -p tsconfig.json --noEmit false --declaration --emitDeclarationOnly --outDir types",
-    "test": "node --test \"test/*.test.js\"",
-    "bench": "node bench/bench.js",
+    "test": "node --test",
     "prepublishOnly": "npm run check && npm run types && npm test"
   },
   "devDependencies": {

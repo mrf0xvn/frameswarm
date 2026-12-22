@@ -76,9 +76,9 @@ export function addAudio({ video, audio, out, seconds, bitrate }) {
  * Used when the browser has no hardware encoder, or when an encoder is asked for by name.
  */
 export class FfmpegSink {
-  /** @type {Map<number, { child: import('node:child_process').ChildProcess, closed: Promise<any[]>, from: number, path: string, stderr: string }>} */
+  /** @type {Map<number, { child: import('node:child_process').ChildProcess, closed: Promise<any[]>, from: number, frames: number, path: string, stderr: string }>} */
   #open = new Map();
-  /** @type {{ from: number, path: string }[]} */
+  /** @type {{ from: number, frames: number, path: string }[]} */
   #parts = [];
   #count = 0;
 
@@ -103,7 +103,7 @@ export class FfmpegSink {
    */
   begin(worker, from) {
     const { folder, encoder, qp, gop, fps, width, height } = this.options;
-    const path = join(folder, `${this.#count++}.mkv`);
+    const path = join(folder, `${this.#count++}.mp4`); // Matroska would round the time of every frame to a millisecond
     const padded = Math.ceil(width / 4) * 4;
     const args = [
       '-hide_banner', '-loglevel', 'error', '-y',
@@ -112,7 +112,7 @@ export class FfmpegSink {
       '-c:v', encoder, ...QUALITY[encoder](qp), '-g', `${gop}`, '-pix_fmt', encoder.startsWith('lib') ? 'yuv420p' : 'nv12', ...BT709, path,
     ]; // prettier-ignore
     const child = spawn(FFMPEG, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
-    const part = { child, closed: once(child, 'close'), from, path, stderr: '' };
+    const part = { child, closed: once(child, 'close'), from, frames: 0, path, stderr: '' };
     child.stderr.on('data', (chunk) => (part.stderr += chunk));
     child.stdin.on('error', () => {}); // reported through the exit code
     this.#open.set(worker, part);
@@ -126,8 +126,11 @@ export class FfmpegSink {
    * @returns {Promise<void>}
    */
   write(worker, _frame, data) {
-    const input = this.#open.get(worker)?.child.stdin;
-    return new Promise((resolve) => (input ? input.write(data, () => resolve()) : resolve()));
+    const part = this.#open.get(worker);
+    const input = part?.child.stdin;
+    if (!part || !input) return Promise.resolve();
+    part.frames++;
+    return new Promise((resolve) => input.write(data, () => resolve()));
   }
 
   /** @param {number} worker */
@@ -157,10 +160,13 @@ export class FfmpegSink {
    * @param {{ audio: string | null, seconds: number, bitrate: number }} options
    */
   async finish({ audio, seconds, bitrate }) {
-    const { out, folder } = this.options;
+    const { out, folder, fps } = this.options;
     const list = join(folder, 'list.txt');
     this.#parts.sort((a, b) => a.from - b.from);
-    await writeFile(list, this.#parts.map(({ path }) => `file '${path.replaceAll('\\', '/').replaceAll("'", "'\\''")}'\n`).join(''));
+    // The length says where the next part starts. Left to itself, ffmpeg would guess it from the last frame.
+    const entry = (/** @type {{ path: string, frames: number }} */ { path, frames }) =>
+      `file '${path.replaceAll('\\', '/').replaceAll("'", "'\\''")}'\nduration ${((frames * fps.den) / fps.num).toFixed(6)}\n`;
+    await writeFile(list, this.#parts.map(entry).join(''));
     const joined = join(folder, 'video.mp4');
     await run(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', joined]);
     if (audio) await addAudio({ video: joined, audio, out, seconds, bitrate });
