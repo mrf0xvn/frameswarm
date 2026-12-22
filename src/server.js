@@ -70,13 +70,8 @@ export async function startServer({ root, files = {}, onsocket }) {
     const headers = {
       'Content-Type': TYPES[extname(file).toLowerCase()] || 'application/octet-stream',
       'Accept-Ranges': 'bytes',
-      'Cache-Control': 'no-cache',
-      'Last-Modified': info.mtime.toUTCString(),
+      'Cache-Control': 'no-store', // the port is a new one every time, so a cached copy would never be used again
     };
-    if (request.headers['if-modified-since'] === headers['Last-Modified'] && !request.headers.range) {
-      response.writeHead(304, headers).end();
-      return;
-    }
     const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range || '');
     const start = range ? Number(range[1]) : 0;
     const end = range?.[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;

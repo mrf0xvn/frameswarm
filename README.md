@@ -67,7 +67,7 @@ frameswarm doctor                                       # what this machine can 
 | `--verify` | how many frames of the finished file to compare with the page |
 | `--encoder` | `auto`, `browser`, `ffmpeg`, or an ffmpeg encoder such as `libx264` |
 
-`frameswarm --help` lists the rest. Compiled shaders, one browser profile per worker and the results of the encoder check are kept in `%LOCALAPPDATA%\frameswarm`, `~/Library/Caches/frameswarm` or `~/.cache/frameswarm`. Set `FRAMESWARM_CACHE` to move that folder. The first render of a page with many shaders is slower because they have to be compiled once.
+`frameswarm --help` lists the rest. Compiled shaders, one browser profile per worker and the results of the encoder check are kept in `%LOCALAPPDATA%\frameswarm`, `~/Library/Caches/frameswarm` or `~/.cache/frameswarm`. That takes about 25 MB per browser. Set `FRAMESWARM_CACHE` to move the folder. The first render of a page with many shaders is slower because they have to be compiled once.
 
 From Node:
 

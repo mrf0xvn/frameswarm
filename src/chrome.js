@@ -68,6 +68,8 @@ const FLAGS = [
   '--gpu-disk-cache-size-kb=1048576',
   // A page from the web may not talk to this machine without a permission prompt that nobody would see.
   '--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets',
+  // Otherwise Chrome quietly downloads machine learning models into every profile.
+  '--disable-features=OptimizationGuideModelDownloading,OptimizationHints,OptimizationHintsFetching,OptimizationTargetPrediction',
 ];
 
 /**
