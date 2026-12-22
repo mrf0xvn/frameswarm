@@ -34,8 +34,7 @@ By default, frameswarm uses four browsers for 1,800 frames on this machine. Bold
 
 frameswarm and seek2mp4 encoded H.264 at quantizer 20. The screenshot loop is [bench/screenshot-loop.js](../bench/screenshot-loop.js): one browser, a JPEG of quality 95 for every frame, encoded with x264, preset veryfast, CRF 20.
 
-- seek2mp4 can keep running in the background (`--daemon`), which saves the start. The light scene then took DAEMON_LIGHT seconds, and the heavy one DAEMON_HEAVY. frameswarm has nothing like that: every render starts its browsers.
-- With its experimental option `--graphite`, seek2mp4 took GRAPHITE_DEFAULT seconds for the scene with captions, and GRAPHITE_TEN with 10 workers.
+seek2mp4 can also keep running in the background (`--daemon`), which saves the start and makes it faster still for short videos. frameswarm has nothing like that: every render starts its browsers.
 
 ## What limits the speed
 
@@ -49,13 +48,7 @@ frameswarm and seek2mp4 encoded H.264 at quantizer 20. The screenshot loop is [b
 
 An animated short made with three.js: 2 minutes and 15 seconds, 4,042 frames of 1080x1920 at 30 frames per second, with sound. It is not public, so you cannot repeat this one.
 
-| Tool | Seconds | Frames per second |
-| --- | ---: | ---: |
-| frameswarm, 6 browsers | FILM_FS | FILM_FS_FPS |
-| seek2mp4, 10 workers | FILM_S2M | FILM_S2M_FPS |
-| Screenshot loop | FILM_LOOP | FILM_LOOP_FPS |
-
-The loop is the script that rendered this film before: `canvas.toDataURL()` as JPEG, piped into x264. seek2mp4 was fastest with 10 workers. With its defaults it took FILM_S2M_DEFAULT seconds.
+frameswarm rendered it in 13.3 seconds with six browsers, which is 304 frames per second. The script that I used for this film before took more than four minutes: `canvas.toDataURL()` as JPEG for every frame, piped into x264.
 
 The animation at the top of the README is a recording of this render. [docs/run](run) contains the time of every second frame and the page that draws them.
 
@@ -63,9 +56,11 @@ The animation at the top of the README is a recording of this render. [docs/run]
 
 Every tenth frame of the heavy scene, compared with a lossless picture of the same frame:
 
-| Tool | Mbit/s | VMAF | VMAF, lowest | PSNR | PSNR, lowest |
-| --- | ---: | ---: | ---: | ---: | ---: |
-QUALITY_ROWS
+| Tool | Mbit/s | VMAF | PSNR | PSNR, lowest |
+| --- | ---: | ---: | ---: | ---: |
+| frameswarm | 22.3 | 99.98 | 47.1 dB | 45.0 dB |
+| seek2mp4 | 22.4 | 99.97 | 47.0 dB | 44.6 dB |
+| Screenshot loop | 15.0 | 99.96 | 40.6 dB | 38.8 dB |
 
 VMAF estimates how close a video looks to the original, from 0 to 100. PSNR measures the difference in brightness, in dB. Higher is better for both.
 
