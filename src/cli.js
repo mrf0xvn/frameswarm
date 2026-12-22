@@ -184,7 +184,7 @@ function summary({ out, frames, width, height, fps, duration, bytes, elapsed, st
     const lowest = verified.reduce((a, b) => (b.psnr < a.psnr ? b : a));
     const mean = verified.reduce((sum, { psnr }) => sum + psnr, 0) / verified.length;
     const shift = Math.max(...verified.map((check) => check.shift));
-    lines.push(`${verified.length} frames compared with the page: ${mean.toFixed(1)} dB on average, lowest ${lowest.psnr.toFixed(1)} dB (frame ${lowest.frame}), colours within ${shift.toFixed(2)} of 255`);
+    lines.push(`${verified.length} ${verified.length === 1 ? 'frame' : 'frames'} compared with the page: ${mean.toFixed(1)} dB on average, lowest ${lowest.psnr.toFixed(1)} dB (frame ${lowest.frame}), colours within ${shift.toFixed(2)} of 255`);
   }
   return lines.join('\n');
 }
