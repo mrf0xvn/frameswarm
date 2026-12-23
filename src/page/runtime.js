@@ -17,6 +17,8 @@
   const READY_POLL_MS = 10;
   // After this time, the renderer hears what the page is still missing.
   const PATIENCE_MS = 5000;
+  // A loop that does not ask for another animation frame within this time has ended.
+  const LOOP_PAUSE_MS = 2000;
   // Frames handed to the encoder and not yet encoded. Enough to keep it busy, few enough to spare video memory.
   const ENCODER_DEPTH = 4;
   // An encoder that has said nothing for this long is holding frames back and has to be flushed.
@@ -219,9 +221,18 @@
 
   /** With --loop this takes the place of the seek function. */
   function turnLoop() {
-    if (!callbacks.size) throw new Error('The animation loop of the page has ended');
+    if (!callbacks.size) return nextTurn().then(turnLoop);
     const results = animate();
     return results.some(isPromise) ? Promise.all(results) : undefined;
+  }
+
+  /** Some loops limit their speed: they set a timer, and ask for the next animation frame when it rings. */
+  async function nextTurn() {
+    const deadline = machine.now() + LOOP_PAUSE_MS;
+    while (!callbacks.size) {
+      if (machine.now() > deadline) throw new Error('The animation loop of the page has ended');
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
   }
 
   const isPromise = (value) => typeof value?.then === 'function';
@@ -305,11 +316,10 @@
   }
 
   /** The page is ready once `window.ready`, if it has one, is truthy or resolved, and there is a seek function. */
-  async function waitUntilReady() {
+  async function waitUntilReady(deadline) {
     let missing;
     const late = () => new Error(`The page was not ready after ${config.loadTimeout / 1000} s: ${missing}`);
     const patience = setTimeout(() => tell({ type: 'waiting', message: missing }), PATIENCE_MS);
-    const deadline = machine.now() + config.loadTimeout;
     for (;;) {
       const { ready } = window;
       pending = ready !== undefined && (isPromise(ready) || !ready);
@@ -354,6 +364,27 @@
       seeking = false;
       resting = true;
     }
+  }
+
+  /**
+   * Waits for the page and draws the first frame of this browser, which nobody sees. With --loop, what is waiting for an
+   * animation frame may not be the loop yet, but something the page does once, such as to start loading. A loop comes back.
+   */
+  async function rehearse(index) {
+    const deadline = machine.now() + config.loadTimeout;
+    const once = new Set();
+    for (;;) {
+      await waitUntilReady(deadline);
+      const waiting = [...callbacks.values()].map(String);
+      if (config.loop && waiting.some((text) => once.has(text))) break;
+      waiting.forEach((text) => once.add(text));
+      await draw(index(), true);
+      if (!config.loop || callbacks.size) break;
+      loading = true;
+      resting = false;
+    }
+    loading = false;
+    resting = true;
   }
 
   /** The first animation frame of a page comes a little after it has loaded. p5.js draws nothing before that. */
@@ -951,13 +982,16 @@
       socket.onerror = () => reject(new Error('Could not connect to the renderer'));
     });
     socket.onmessage = (event) => command(JSON.parse(event.data));
+    config.raw ||= typeof VideoEncoder === 'undefined'; // on a page that Chrome does not call secure
     if (!config.raw) openEncoder({ width: innerWidth, height: innerHeight }); // most canvases are as large as the window
-    await waitUntilReady();
+    let duration;
     // The first drawing finds the canvas. Draw where this worker is going to start, so that nothing is compiled for nothing.
-    const duration = pageDuration();
-    const seconds = config.duration ?? duration;
-    const frames = seconds ? Math.max(0, (seconds * config.fps.num) / config.fps.den - (config.duration ? 0 : config.base)) : 0;
-    await draw(Math.floor((config.share * frames) / config.gop) * config.gop, true);
+    await rehearse(() => {
+      duration = pageDuration();
+      const seconds = config.duration ?? duration;
+      const frames = seconds ? Math.max(0, (seconds * config.fps.num) / config.fps.den - (config.duration ? 0 : config.base)) : 0;
+      return Math.floor((config.share * frames) / config.gop) * config.gop;
+    });
     canvas = findCanvas();
     if (!config.pictures && (canvas.width % 2 || canvas.height % 2))
       throw new Error(`The canvas is ${canvas.width}x${canvas.height}. Video needs an even width and height.`);

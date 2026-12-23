@@ -198,7 +198,7 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     });
   }
 
-  for (const via of ['loop', 'async loop']) {
+  for (const via of ['loop', 'async loop', 'late loop', 'slow loop']) {
     test(`a page with nothing but an animation loop (${via})`, async () => {
       await render({ page: page(`via=${via}&duration=4`), out, size, angle, workers: 3, gop: 20, loop: true, ...quiet });
       check(0, 120);
@@ -376,11 +376,14 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     await assert.rejects(attempt({ page: page('broken'), timeout: 1 }), /no seek function[^]*no such colour/);
     await assert.rejects(attempt({ page: 'no-such-page.html' }), /No such page/);
     await assert.rejects(attempt({ page: page(), audio: 'no-such-file.wav' }), /No such sound file/);
-    const text = fileURLToPath(import.meta.url);
+    const text = join(folder, 'text');
+    await writeFile(text, 'neither a sound nor a program', { mode: 0o644 });
     await assert.rejects(attempt({ page: page(), audio: text }), /ffmpeg/);
     await assert.rejects(attempt({ page: page(), chrome: join(folder, 'no-such-browser') }), /^Error: No browser at/);
     await assert.rejects(attempt({ page: page(), chrome: 'no-such-browser' }), /^Error: No browser called no-such-browser in the PATH/);
     await assert.rejects(attempt({ page: page(), chrome: text }), /^Error: Could not start /);
+    await assert.rejects(attempt({ page: page(), chrome: process.execPath }), /^Error: Chrome exited with code 9 while starting\n.*bad option/);
+    await rm(text);
     await assert.rejects(attempt({ page: page(), codec: 'hevc', encoder: 'libx264' }), /libx264 does not make hevc/);
     await assert.rejects(attempt({ page: page(), encoder: 'x264' }), /Unknown encoder x264/);
     await assert.rejects(attempt({ page: page('duration=2'), from: 5 }), /The video is only 2 s long, so it cannot start at 5 s/);

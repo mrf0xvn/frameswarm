@@ -110,7 +110,8 @@ function start(executable, args, signal) {
  * @param {any} error
  */
 function explain(executable, { code, message }) {
-  return new SetupError(code === 'ENOENT' ? `No browser called ${executable} in the PATH` : `Could not start ${executable}: ${message}`);
+  const isCommand = !/[\\/]/.test(executable);
+  return new SetupError(isCommand && code === 'ENOENT' ? `No browser called ${executable} in the PATH` : `Could not start ${executable}: ${message}`);
 }
 
 export class Chrome {

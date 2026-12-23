@@ -57,6 +57,9 @@ export class Swarm {
   static async open(options) {
     const chrome = findChrome(options.chrome);
     const { root, path } = await locate(options.page, options.root);
+    // Chrome has no encoder for pages from other machines without https, unless it is told to trust them.
+    const trust = root === null ? [`--unsafely-treat-insecure-origin-as-secure=${new URL(path).origin}`] : [];
+    const chromeArgs = [...trust, ...(options.chromeArgs ?? [])];
     /** @type {Swarm} */
     let swarm;
     const server = await startServer({
@@ -68,7 +71,7 @@ export class Swarm {
         else socket.close();
       },
     });
-    swarm = new Swarm({ ...options, chrome }, server, root === null ? path : server.origin + path);
+    swarm = new Swarm({ ...options, chrome, chromeArgs }, server, root === null ? path : server.origin + path);
     return swarm;
   }
 

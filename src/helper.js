@@ -51,24 +51,29 @@ export async function encodeAudio(options, { name, from, seconds, bitrate }) {
 /** @typedef {{ squeeze: boolean, error: number }} Colours `squeeze`: colours need preparing; `error`: what is left, in 8-bit steps */
 /** @typedef {Record<string, Colours | { failed: number }>} Results by encoder. `failed` is the time when it did. */
 
-/** An encoder that was not there gets another chance after a day. Other programs may have been using it. */
-const FAILURE_LASTS_MS = 24 * 60 * 60 * 1000;
+/** An encoder that was not there gets another chance after an hour. Other programs may have been using it. */
+const FAILURE_LASTS_MS = 60 * 60 * 1000;
 
 /**
  * Has the browser encode a colour chart, decodes it and measures the result. Returns null when there is no hardware
  * encoder or its colours are wrong. The answer is remembered until browser, graphics card or driver change. If the encoder
- * does not start, this fails, and nothing is remembered.
+ * does not start, this fails, and nothing is remembered, unless nobody else was encoding.
  * @param {Parameters<typeof inEmptyPage>[0]} options
  * @param {{ codec: 'h264' | 'hevc', fps: import('./fps.js').Fps }} video
  * @param {string} identity what the browser runs on, see `Chrome.identity`
+ * @param {boolean} [alone] whether nobody else is encoding
  * @returns {Promise<Colours | null>}
  */
-export async function probeEncoder(options, video, identity) {
+export async function probeEncoder(options, video, identity, alone = false) {
   const key = nameOf(options, video.codec, identity);
   const known = lookUp((await recall()).results, key);
   if (known !== undefined) return known;
-  const colours = await inEmptyPage(options, (page) => page.evaluate(`${RUNTIME}\nwindow.__frameswarm.probe(${JSON.stringify(video)})`));
-  await remember({ identity, results: { [key]: colours ?? { failed: Date.now() } } });
+  const test = `${RUNTIME}\nwindow.__frameswarm.probe(${JSON.stringify(video)})`;
+  const colours = await inEmptyPage(options, (page) => page.evaluate(test)).catch((error) => {
+    if (!alone || options.signal?.aborted) throw error;
+    return null;
+  });
+  await remember({ identity, results: { [key]: colours ?? { failed: Date.now() } } }).catch(() => {}); // then it is tested again next time
   return colours;
 }
 

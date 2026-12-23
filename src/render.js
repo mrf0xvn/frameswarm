@@ -16,6 +16,7 @@ import { CrashError } from './worker.js';
  * @typedef {import('./index.js').RenderOptions} RenderOptions
  * @typedef {import('./index.js').RenderResult} RenderResult
  * @typedef {import('./index.js').Verified} Verified
+ * @typedef {import('./helper.js').Colours} Colours
  */
 
 const LONGEST_RUN_SECONDS = 60;
@@ -164,9 +165,10 @@ function switches(way, { codec, chromeArgs }) {
 /**
  * @param {Way} way
  * @param {Job} job
+ * @param {Colours} [tested] what is known about the encoder, if it has been tested for this render already
  * @returns {Promise<RenderResult | null>} null when this machine cannot do it this way
  */
-async function renderVia(way, job) {
+async function renderVia(way, job, tested) {
   const { page, root, size, timeout, angle, audio, signal } = job;
   signal?.throwIfAborted();
   const chromeArgs = switches(way, job);
@@ -188,7 +190,7 @@ async function renderVia(way, job) {
   /** @type {Awaited<ReturnType<typeof renderWith>>} */
   let result = null;
   try {
-    const rendered = await renderWith(site, way, job);
+    const rendered = await renderWith(site, way, job, tested);
     ending.signal.throwIfAborted();
     result = rendered;
   } catch (error) {
@@ -201,7 +203,10 @@ async function renderVia(way, job) {
     for (const sink of site.sinks) await sink.close();
     if (!result || result === 'untested') await rm(site.partial, { force: true });
   }
-  if (result === 'untested') return (await testAlone(way, job, await swarm.identity)) ? renderVia(way, job) : null;
+  if (result === 'untested') {
+    const colours = await testAlone(way, job, await swarm.identity);
+    return colours && renderVia(way, job, colours);
+  }
   if (!result) return null;
   await publish(site.partial, job.out);
   return { ...result, elapsed: job.since() };
@@ -218,10 +223,9 @@ async function testAlone(way, job, identity) {
   const server = await startServer({ root: null, onsocket: (_, socket) => socket.close() });
   try {
     const helper = { url: server.blank, chrome: findChrome(job.chrome), angle: job.angle, args: switches(way, job), signal: job.signal };
-    return (await probeEncoder(helper, job, identity)) !== null;
-  } catch {
-    job.signal?.throwIfAborted();
-    return false;
+    return await probeEncoder(helper, job, identity, true);
+  } catch (error) {
+    throw job.signal?.aborted ? job.signal.reason : error;
   } finally {
     server.close();
   }
@@ -246,16 +250,17 @@ async function publish(partial, out) {
  * @param {Site} site
  * @param {Way} way
  * @param {Job} job
+ * @param {Colours} [tested]
  * @returns {Promise<Omit<RenderResult, 'elapsed'> | null | 'untested'>} 'untested' if the encoder did not start for its test
  */
-async function renderWith({ swarm, partial, sinks, errands, signal }, way, job) {
+async function renderWith({ swarm, partial, sinks, errands, signal }, way, job, tested) {
   const { audio, fps, gop, codec, qp, workers, since } = job;
   const raw = way === 'ffmpeg';
   const helper = { url: swarm.server.blank, chrome: swarm.chrome, angle: job.angle, args: switches(way, job), signal };
   const { seek, loop, canvas, base, duration } = job;
   const runtime = { fps, gop, qp, codec, seek, loop, canvas, base, duration, raw, alone: workers === 1 };
   const launches = Array.from({ length: workers }, (_, i) => swarm.launch({ ...runtime, share: i / workers }, i));
-  const probe = raw ? null : swarm.identity.then((identity) => probeEncoder(helper, { codec, fps }, identity));
+  const probe = raw ? null : tested ? Promise.resolve(tested) : swarm.identity.then((identity) => probeEncoder(helper, { codec, fps }, identity));
   if (probe) errands.push(probe.catch(() => {}));
   else swarm.identity.then((identity) => remember({ identity })).catch(() => {}); // so that a new driver gets a new chance
 
@@ -264,7 +269,7 @@ async function renderWith({ swarm, partial, sinks, errands, signal }, way, job) 
     if (await swarm.server.uses(job.out)) throw new Error(`The page itself uses ${job.out}. Give the video another name.`);
   };
   await protect();
-  /** @type {Awaited<ReturnType<typeof probeEncoder>> | undefined} */
+  /** @type {Colours | null | undefined} */
   const colours = await probe?.catch(() => undefined);
   signal.throwIfAborted();
   if (probe && colours === undefined) return 'untested';

@@ -44,7 +44,14 @@ async function run(args, signal) {
   let stderr = '';
   child.stdout.on('data', (chunk) => output.push(chunk));
   child.stderr.on('data', (chunk) => (stderr += chunk));
-  const [code] = await once(child, 'close');
+  /** @type {Error | undefined} */
+  let stopped;
+  const code = await new Promise((resolve, reject) => {
+    // Once it has started, wait until it is really gone. Before that, Windows does not let go of its files.
+    child.on('error', (error) => (child.pid === undefined ? reject(error) : (stopped = error)));
+    child.on('close', resolve);
+  });
+  if (stopped) throw stopped;
   if (code !== 0) throw new Error(`ffmpeg failed (${code}): ${stderr.trim().slice(-1000)}`);
   return Buffer.concat(output);
 }
@@ -74,7 +81,7 @@ export function hasFfmpeg() {
  */
 export async function pickEncoder(codec, { width, height, signal } = { width: 1920, height: 1080 }) {
   for (const name of PREFERENCE[codec]) {
-    const works = await run(['-f', 'lavfi', '-i', `color=s=${width}x${height}:d=0.1`, '-c:v', name, '-f', 'null', '-'], signal).then(
+    const works = await run(['-f', 'lavfi', '-i', `color=s=${width}x${height}:d=0.1`, '-c:v', name, ...QUALITY[name](20), '-f', 'null', '-'], signal).then(
       () => true,
       () => false,
     );
@@ -113,7 +120,7 @@ export function addAudio({ video, audio, out, from, seconds, bitrate, signal }) 
  * Used when the browser has no hardware encoder, or when an encoder is asked for by name.
  */
 export class FfmpegSink {
-  /** @type {Map<number, { child: import('node:child_process').ChildProcess, closed: Promise<any[]>, ending: boolean, from: number, frames: number, path: string, stderr: string }>} */
+  /** @type {Map<number, { child: import('node:child_process').ChildProcess, closed: Promise<any[]>, ending: boolean, crowded: boolean, from: number, frames: number, path: string, stderr: string }>} */
   #open = new Map();
   /** @type {{ from: number, frames: number, path: string }[]} */
   #parts = [];
@@ -151,8 +158,12 @@ export class FfmpegSink {
       '-c:v', encoder, ...(codecOf(encoder) === 'hevc' ? ['-tag:v', 'hvc1'] : []), ...QUALITY[encoder](qp), '-g', `${gop}`, '-pix_fmt', encoder.startsWith('lib') ? 'yuv420p' : 'nv12', ...BT709, path,
     ]; // prettier-ignore
     const child = spawn(FFMPEG, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
-    const part = { child, closed: once(child, 'close'), ending: false, from, frames: 0, path, stderr: '' };
-    const over = () => part.ending || failed();
+    const part = { child, closed: once(child, 'close'), ending: false, crowded: false, from, frames: 0, path, stderr: '' };
+    const over = () => {
+      if (part.ending) return;
+      part.crowded = this.#open.size > 1;
+      failed();
+    };
     part.closed.then(over, over);
     child.stderr.on('data', (chunk) => (part.stderr += chunk));
     child.stdin.on('error', () => {}); // reported through the exit code
@@ -179,13 +190,14 @@ export class FfmpegSink {
     const part = this.#open.get(worker);
     if (!part) return;
     part.ending = true;
+    part.crowded ||= this.#open.size > 1;
     part.child.stdin?.end();
     const [code] = await part.closed;
     this.#open.delete(worker);
     if (code !== 0) {
       const { encoder } = this.options;
       const message = `${encoder} failed (${code}): ${part.stderr.trim().slice(-1000)}`;
-      throw this.#open.size && !encoder.startsWith('lib') ? new BusyError(message) : new Error(message);
+      throw part.crowded && !encoder.startsWith('lib') ? new BusyError(message) : new Error(message);
     }
     this.#parts.push(part);
   }

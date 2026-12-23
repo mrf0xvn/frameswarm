@@ -200,6 +200,22 @@
       requestAnimationFrame(animate);
       draw(milliseconds / 1000, count(milliseconds) - 1);
     });
+  } else if (via === 'late loop') {
+    // One animation frame to start loading. The loop only begins when everything is there.
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        requestAnimationFrame(function animate(milliseconds) {
+          requestAnimationFrame(animate);
+          draw(milliseconds / 1000, count(milliseconds) - 1);
+        });
+      }, 200);
+    });
+  } else if (via === 'slow loop') {
+    // Limits itself to the speed of a film, or so it thinks.
+    requestAnimationFrame(function animate(milliseconds) {
+      draw(milliseconds / 1000, count(milliseconds) - 1);
+      setTimeout(() => requestAnimationFrame(animate), 5);
+    });
   } else if (via === 'async loop') {
     // The next turn is asked for only when this one is done, as in p5.js 2.
     requestAnimationFrame(async function animate(milliseconds) {

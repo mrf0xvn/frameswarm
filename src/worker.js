@@ -7,7 +7,7 @@ const VIDEO = 1;
 const RAW = 2;
 const STILL = 3;
 const HEADER = 8;
-/** Profiles to try before a browser counts as one that does not start. */
+/** Profiles to try before it is clear that the browser does not start. */
 const MAX_PROFILES = 3;
 
 /** The page itself is at fault. It would fail again in any other browser, so the render ends here. */
@@ -311,8 +311,7 @@ async function launch({ slot, signal, ...options }) {
         return { profile, chrome: await Chrome.launch({ ...options, profile: profile.dir, signal }) };
       } catch (error) {
         tried.push(profile);
-        if (error instanceof SetupError || signal.aborted) throw error;
-        if (tried.length === MAX_PROFILES) throw new CrashError(/** @type {Error} */ (error).message);
+        if (error instanceof SetupError || signal.aborted || tried.length === MAX_PROFILES) throw error;
       }
     }
   } finally {
