@@ -22,6 +22,9 @@
   // An encoder that has said nothing for this long is holding frames back and has to be flushed.
   const ENCODER_SILENCE_MS = 500;
   const FLUSH_TIMEOUT_MS = 5000;
+  const FIRST_PICTURE_TIMEOUT_MS = 5000;
+  // Raw frames on their way to the encoder outside. For each one that has got there, the renderer allows another.
+  const RAW_FRAMES_IN_FLIGHT = 4;
   const MAX_UNSENT_BYTES = 64 << 20;
   // A finished frame is compared with the page in squares of this size, or a small object in the wrong place would not
   // show in the average of the whole picture.
@@ -35,10 +38,12 @@
   let returned = null; // the canvas whose toDataURL() the frame function called last
   let seeking = false;
   let encoder = null;
-  let rawCredit = 0;
+  let rawCredit = RAW_FRAMES_IN_FLIGHT;
   let wakeRaw = null;
   /** The frames being rendered: `next` is the first one not finished, `to` may move closer while it runs. */
   let run = { id: 0, next: 0, to: 0 };
+  /** How many frames this browser has drawn. Only counted if it is the only one. */
+  let drawn = 0;
 
   // Pages written for a screenshot loop return canvas.toDataURL() from their frame function. That encode is the
   // slowest part of such a loop and nothing here needs it: take note of the canvas and skip the work.
@@ -163,6 +168,8 @@
   let loading = true;
   /** Between two frames the page has nothing to animate. Its loop, if it has one for people to watch, would only be in the way. */
   let resting = false;
+  /** Whether the page has a promise in `window.ready` that is not fulfilled yet, or something else that is not true. */
+  let pending = false;
   let waking = false;
   window.requestAnimationFrame = (callback) => {
     callbacks.set(++handle, callback);
@@ -175,7 +182,9 @@
     waking = true;
     const wake = () => {
       waking = false;
-      if (!resting) animate();
+      // With --loop, every turn is a frame of the video. How many there are before the first one may not be up to chance,
+      // so there are none, unless the page needs them to get ready.
+      if (!resting && !(loading && config.loop && !pending)) animate();
     };
     if (loading) machine.requestAnimationFrame(wake);
     else nextTask().then(wake); // no need to keep pace with the screen any more
@@ -184,11 +193,28 @@
   /** One turn of the page's animation loop. Returns what its callbacks returned. */
   function animate() {
     const start = time;
+    return [...callbacks].map(([which, callback]) => {
+      if (!callbacks.delete(which)) return undefined; // cancelled by the one before
+      return loading ? practise(callback, start) : callback(start);
+    });
+  }
+
+  /**
+   * How often a loop turns while the page loads is up to chance, so it may not use up the random numbers of what comes later.
+   * Each turn gets a sequence of its own instead. The turns of every loop count separately, by the text of its function.
+   */
+  const turns = new Map();
+  function practise(callback, start) {
+    const text = String(callback);
+    const turn = (turns.get(text) ?? 0) + 1;
+    turns.set(text, turn);
     const before = random;
-    const results = [...callbacks].map(([which, callback]) => (callbacks.delete(which) ? callback(start) : undefined));
-    // How often a loop turns while the page loads is up to chance. It must not use up the random numbers of what comes later.
-    if (loading) random = before;
-    return results;
+    random = SEED ^ Math.imul(turn, 0x9e3779b1);
+    try {
+      return callback(start);
+    } finally {
+      random = before;
+    }
   }
 
   /** With --loop this takes the place of the seek function. */
@@ -241,15 +267,18 @@
     return bytes;
   }
 
-  /** `--seek` is an expression such as `window.film.drawAt`. It may not exist until the page has loaded. */
+  /** A path such as `film.drawAt` or `scenes[0].draw`. */
+  const PATH = /^[\w$]+(\.[\w$]+|\[[^[\]()]+\])*$/;
+
+  /** `--seek` is an expression. What it stands for may not exist until the page has loaded. */
   function findSeek() {
     if (config.loop) return document.readyState === 'complete' && callbacks.size ? turnLoop : null;
     if (config.seek) {
       try {
         const found = (0, eval)(config.seek);
         if (typeof found !== 'function') return null;
-        const owner = /^([\w$.]+)\.[\w$]+$/.exec(config.seek)?.[1]; // a method such as `film.drawAt` needs its object
-        return owner ? found.bind((0, eval)(owner)) : found;
+        // A method has to be called through its path, or it would lose its `this`. Anything else is evaluated only once.
+        return PATH.test(config.seek) ? (0, eval)(`(...moment) => ${config.seek}(...moment)`) : found;
       } catch {
         return null;
       }
@@ -275,39 +304,28 @@
     return value instanceof HTMLCanvasElement || (typeof OffscreenCanvas !== 'undefined' && value instanceof OffscreenCanvas);
   }
 
-  /** Whether a script of the page has failed. Pictures and the like that are missing do not count. */
-  let broken = false;
-  const noticeFailure = ({ error, target }) => (broken ||= Boolean(error) || target instanceof HTMLScriptElement);
-  addEventListener('error', noticeFailure, true);
-  addEventListener('unhandledrejection', () => (broken = true));
-
   /** The page is ready once `window.ready`, if it has one, is truthy or resolved, and there is a seek function. */
   async function waitUntilReady() {
     let missing;
     const late = () => new Error(`The page was not ready after ${config.loadTimeout / 1000} s: ${missing}`);
-    let patient = true;
-    const patience = setTimeout(() => {
-      patient = false;
-      tell({ type: 'waiting', message: missing });
-    }, PATIENCE_MS);
+    const patience = setTimeout(() => tell({ type: 'waiting', message: missing }), PATIENCE_MS);
     const deadline = machine.now() + config.loadTimeout;
     for (;;) {
       const { ready } = window;
+      pending = ready !== undefined && (isPromise(ready) || !ready);
+      if (pending && callbacks.size) wakeLoop();
       if (isPromise(ready)) {
         missing = 'window.ready is still pending';
         await Promise.race([ready, new Promise((_, fail) => setTimeout(() => fail(late()), config.loadTimeout))]);
+        pending = false;
       }
       seek = findSeek(); // only now: the page may have put the real one in place while it was getting ready
-      const pending = ready !== undefined && !ready;
       if (seek && !pending) return clearTimeout(patience);
       if (seek) missing = 'window.ready is still false';
       else if (config.loop) missing = 'it does not call requestAnimationFrame()';
       else
         missing = config.seek ? `${config.seek} is not a function` : 'no seek function. Define window.seek = (seconds) => { draw }, or pass --seek or --loop.';
       if (machine.now() > deadline) throw late();
-      // Nothing is on its way any more that could still bring the function.
-      if (!seek && broken && !patient && ready === undefined && document.readyState === 'complete')
-        throw new Error(`The page is not ready, and one of its scripts has failed: ${missing}`);
       await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
     }
   }
@@ -443,8 +461,16 @@
   const inside = new Map();
   let clock = 0;
   const WARM_UP = -1;
+  /** Whether the encoder is taken to work, so that from now on its failure is a crash. */
+  let trusted = false;
 
-  function openEncoder(size) {
+  /**
+   * An encoder takes a second to get going, most of it in other processes, so the first thing it gets is a black picture.
+   * That also shows whether it works at all.
+   */
+  function openEncoder({ width, height }) {
+    if (encoder && encoder.state !== 'closed') encoder.close();
+    inside.clear();
     encoder = new VideoEncoder({
       output(chunk, metadata) {
         const description = metadata?.decoderConfig?.description;
@@ -463,21 +489,31 @@
         socket.send(bytes);
       },
       error(error) {
-        tell({ type: 'crashed', message: `Video encoder: ${error.message}` });
+        if (trusted) tell({ type: 'crashed', message: `Video encoder: ${error.message}` });
+        wakeEncoder();
       },
     });
-    encoder.configure(encoderConfig(size));
+    encoder.configure(encoderConfig({ width, height }));
+    const blank = new OffscreenCanvas(width, height);
+    blank.getContext('2d', { alpha: false });
+    encode(blank, WARM_UP, true);
   }
 
   /**
-   * An encoder takes a second to get going, most of it in other processes. So send it a black picture while the page is
-   * still loading, and hope that the canvas will have the size of the window.
+   * Whether this browser can encode the canvas. It may say so and still fail: some graphics cards take only a few videos at
+   * a time, and other programs may have taken the last place.
    */
-  function warmUp() {
-    const blank = new OffscreenCanvas(innerWidth, innerHeight);
-    blank.getContext('2d', { alpha: false });
-    openEncoder(blank);
-    encode(blank, WARM_UP, true);
+  async function canEncode() {
+    if (canvas.width !== innerWidth || canvas.height !== innerHeight || encoder.state !== 'configured') {
+      const { supported } = await VideoEncoder.isConfigSupported(encoderConfig(canvas)).catch(() => ({ supported: false }));
+      if (!supported) return false;
+      openEncoder(canvas);
+    }
+    // Do not flush here. Chrome would lose the picture while it is still opening the encoder, which can take a second.
+    const deadline = machine.now() + FIRST_PICTURE_TIMEOUT_MS;
+    while (inside.size && encoder.state === 'configured' && machine.now() < deadline) await encoderOutput();
+    trusted = encoder.state === 'configured';
+    return trusted;
   }
 
   function encode(source, index, keyFrame) {
@@ -606,17 +642,24 @@
   async function render({ run: id, from, to, squeeze }) {
     run = { id, next: from, to };
     config.squeeze = squeeze;
+    // With one browser, a frame may build on the one before. If this browser takes the place of one that has died, it draws
+    // everything up to there again.
+    for (; config.alone && drawn < from; drawn++) {
+      await draw(drawn);
+      await nextTask();
+      tell({ type: 'drawn' }); // a sign of life
+    }
     while (run.next < run.to) {
       const index = run.next;
       await draw(index);
-      if (encoder) await encodeFrame(index, index === from);
-      else await readFrame(index);
-      run.next = index + 1;
+      if (config.raw) await readFrame(index);
+      else await encodeFrame(index, index === from);
+      drawn = run.next = index + 1;
       await nextTask();
       while (socket.bufferedAmount > MAX_UNSENT_BYTES) await new Promise((resolve) => setTimeout(resolve, 1));
     }
     while (reading.length) await sendRaw();
-    if (encoder) await emptyEncoder();
+    if (!config.raw) await emptyEncoder();
     tell({ type: 'done', run: id });
   }
 
@@ -680,6 +723,22 @@
   }
 
   /**
+   * How far a square may be off, as a mean squared error. Encoders leave errors behind that grow with the quantizer and with
+   * the contrast inside the square. On ten pages and in a film, encoded by NVENC, x264 and x265, correct squares stayed
+   * below a third of this at the default quality, and below three quarters at any other.
+   */
+  function tolerance(variance) {
+    const step = 2 ** ((config.qp - 4) / 6); // between two values that H.264 and HEVC can tell apart
+    return 50 + 0.6 * step ** 2 + 0.3 * Math.min(variance, 2500);
+  }
+
+  /**
+   * How far the average of a colour channel may be off, of 255. Rounding moves it by one at most, and the strongest
+   * compression by five. Mixed-up colour ranges move it by five or more.
+   */
+  const highestShift = () => 2 + 2 ** ((config.qp - 4) / 6) / 32;
+
+  /**
    * Measures a frame of the finished video, encoded or already decoded, against a fresh drawing of that frame. Compares in
    * YUV, where averages are not bent by colours that do not fit into RGB.
    */
@@ -691,7 +750,8 @@
     const data = readPixels(width, height);
     let [red, green, blue] = [0, 0, 0];
     const across = Math.ceil(width / BLOCK);
-    const blocks = new Float64Array(across * Math.ceil(height / BLOCK)); // sums of squared errors
+    // For each square: how many pixels it has, their squared errors, their brightness and its square.
+    const [pixels, errors, sums, squares] = Array.from({ length: 4 }, () => new Float64Array(across * Math.ceil(height / BLOCK)));
     for (let y = 0, i = 0; y < height; y++) {
       const row = Math.floor(y / BLOCK) * across;
       let at = planes[0].offset + y * planes[0].stride;
@@ -702,8 +762,13 @@
         red += r;
         green += g;
         blue += b;
-        const error = bytes[at] - 16 - (219 / 255) * (0.2126 * r + 0.7152 * g + 0.0722 * b);
-        blocks[row + ((x / BLOCK) | 0)] += error * error;
+        const light = (219 / 255) * (0.2126 * r + 0.7152 * g + 0.0722 * b);
+        const error = bytes[at] - 16 - light;
+        const block = row + ((x / BLOCK) | 0);
+        pixels[block]++;
+        errors[block] += error * error;
+        sums[block] += light;
+        squares[block] += light * light;
       }
     }
     const count = width * height;
@@ -714,16 +779,17 @@
       for (let y = 0; y < rows; y++) for (let x = 0, at = offset + y * stride; x < columns; x++, at += step) sum += bytes[at];
       return sum / (columns * rows);
     });
-    const decibels = (squares, pixels) => Math.min(99, 10 * Math.log10((255 * 255 * pixels) / Math.max(squares, 1e-9)));
-    const worst = blocks.indexOf(blocks.reduce((a, b) => Math.max(a, b)));
+    /** Of what a square may be off, the part it is. */
+    const share = errors.map((error, k) => error / pixels[k] / tolerance(squares[k] / pixels[k] - (sums[k] / pixels[k]) ** 2));
+    const worst = share.indexOf(share.reduce((a, b) => Math.max(a, b)));
+    const shift = Math.max(...averages.map((average, k) => Math.abs(average - wanted[k])));
+    const decibels = (error) => Math.min(99, 10 * Math.log10(255 ** 2 / Math.max(error, 1e-9)));
     tell({
       type: 'verified',
-      psnr: decibels(
-        blocks.reduce((a, b) => a + b),
-        count,
-      ),
-      worst: { psnr: decibels(blocks[worst], BLOCK * BLOCK), x: (worst % across) * BLOCK, y: Math.floor(worst / across) * BLOCK },
-      shift: Math.max(...averages.map((average, k) => Math.abs(average - wanted[k]))),
+      psnr: decibels(errors.reduce((a, b) => a + b) / count),
+      worst: { psnr: decibels(errors[worst] / pixels[worst]), x: (worst % across) * BLOCK, y: Math.floor(worst / across) * BLOCK },
+      shift,
+      same: share[worst] <= 1 && shift <= highestShift(),
     });
   }
 
@@ -782,7 +848,8 @@
 
   /**
    * Encodes a chart of colours, decodes it and compares the YUV values with BT.709 limited range. Returns whether the
-   * colours have to be squeezed to come out right, or null when this encoder cannot be used.
+   * colours have to be squeezed to come out right, or null when this encoder cannot be used. Fails when the encoder does
+   * not start, because the next time it may.
    */
   async function probe({ fps, codec }) {
     config = { fps, codec };
@@ -794,7 +861,7 @@
       context.fillRect((i % PATCHES_PER_ROW) * PATCH, Math.floor(i / PATCHES_PER_ROW) * PATCH, PATCH, PATCH);
     });
     for (const squeeze of [false, true]) {
-      const error = await colourError(squeeze ? new Squeezer(chart.width, chart.height).apply(chart) : chart, colours).catch(() => Infinity);
+      const error = await colourError(squeeze ? new Squeezer(chart.width, chart.height).apply(chart) : chart, colours);
       if (error <= COLOUR_TOLERANCE) return { squeeze, error };
     }
     return null;
@@ -803,9 +870,15 @@
   async function colourError(source, colours) {
     const settings = encoderConfig(source);
     if (!(await VideoEncoder.isConfigSupported(settings)).supported) return Infinity;
-    const picture = await new Promise((resolve, reject) => {
+    const { bytes, planes } = await new Promise((resolve, reject) => {
       setTimeout(reject, FLUSH_TIMEOUT_MS, new Error('The encoder does not answer'));
-      const decoder = new VideoDecoder({ output: resolve, error: reject });
+      const decoder = new VideoDecoder({
+        output(picture) {
+          coder.close(); // or there may be no place for the next one
+          resolve(readYuv(picture));
+        },
+        error: reject,
+      });
       const coder = new VideoEncoder({
         output(chunk, metadata) {
           if (metadata?.decoderConfig) decoder.configure(metadata.decoderConfig);
@@ -820,7 +893,6 @@
       coder.encode(frame, { keyFrame: true, avc: quantizer, hevc: quantizer });
       frame.close();
     });
-    const { bytes, planes } = await readYuv(picture);
     let worst = 0;
     colours.forEach((colour, i) => {
       const x = ((i % PATCHES_PER_ROW) + 0.5) * PATCH;
@@ -879,7 +951,7 @@
       socket.onerror = () => reject(new Error('Could not connect to the renderer'));
     });
     socket.onmessage = (event) => command(JSON.parse(event.data));
-    if (!config.raw) warmUp();
+    if (!config.raw) openEncoder({ width: innerWidth, height: innerHeight }); // most canvases are as large as the window
     await waitUntilReady();
     // The first drawing finds the canvas. Draw where this worker is going to start, so that nothing is compiled for nothing.
     const duration = pageDuration();
@@ -889,11 +961,7 @@
     canvas = findCanvas();
     if (!config.pictures && (canvas.width % 2 || canvas.height % 2))
       throw new Error(`The canvas is ${canvas.width}x${canvas.height}. Video needs an even width and height.`);
-    if (!config.raw && (canvas.width !== innerWidth || canvas.height !== innerHeight || encoder.state !== 'configured')) {
-      const { supported } = await VideoEncoder.isConfigSupported(encoderConfig(canvas)).catch(() => ({ supported: false }));
-      config.raw = !supported;
-      if (supported) openEncoder(canvas);
-    }
+    config.raw ||= !(await canEncode());
     tell({ type: 'ready', width: canvas.width, height: canvas.height, duration, raw: config.raw });
   }
 

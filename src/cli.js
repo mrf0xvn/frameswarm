@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { basename, extname } from 'node:path';
+import { basename } from 'node:path';
 import { parseArgs } from 'node:util';
 import { check, doctor, render, stills } from './index.js';
-import { highestShift } from './render.js';
+import { findPage, isUrl } from './swarm.js';
 
 const HELP = `Renders a canvas or WebGL page to an MP4.
 
@@ -19,7 +19,7 @@ It has to define
 or to animate itself, see --loop.
 
 Video
-  -o, --out <file>          the name of the page with .mp4 by default, in the current folder
+  -o, --out <file>          scene.mp4 for scene.html by default, in the current folder
       --fps <rate>          30 by default; 60, 29.97, 24000/1001 ...
       --duration <seconds>
       --from <seconds>      start here. With --duration, only that section is rendered.
@@ -42,19 +42,19 @@ Check
       --frames <n>          how many frames to draw twice, in order and out of order; 100 by default
 
 Page
-      --seek <expression>   the function that draws a frame, if it is not window.seek
+      --seek <expression>   the function that draws a frame, if it is not window.seek or window.frame
       --loop                for a page without such a function: runs its own requestAnimationFrame loop.
                             If the loop counts frames instead of using the time, add --workers 1.
       --canvas <selector>   the canvas, if there are several
       --root <folder>       folder to serve, if the page loads files from outside its own
 
 Machine
-      --workers <n>         number of browsers; by default 2 to 6, depending on the length and the processor
+      --workers <n>         number of browsers; by default 2 to 6 for a video, depending on its length and the processor
       --encoder <name>      auto (default), browser, ffmpeg, or an ffmpeg encoder such as libx264
       --chrome <file>       browser executable, also CHROME in the environment
       --angle <backend>     d3d11, metal, gl, vulkan, swiftshader ...
       --chrome-arg=<switch> one more switch for the browser, can be repeated
-      --timeout <seconds>   how long to wait for a page that does not answer; 120 by default
+      --timeout <seconds>   how long to wait for a server or a page that does not answer; 120 by default
 
       --json                result as JSON on standard output
   -v, --verbose             show everything the page logs
@@ -141,10 +141,8 @@ async function run(args) {
     return result.different.length ? 1 : 0;
   }
 
-  const name = basename(shared.page.replace(/[?#].*$/s, '')) || 'video';
-  const out = values.out ?? `${basename(name, extname(name))}.mp4`;
+  const out = values.out ?? (await nameFor(shared.page));
   if (!/\.(mp4|m4v)$/i.test(out)) throw new Error(`frameswarm writes MP4 files. Give "${out}" a name that ends in .mp4`);
-  const qp = number(values, 'qp', 0, 51);
   const interrupted = new AbortController();
   process.once('SIGINT', () => interrupted.abort(new Error('Stopped'))); // the second time ends the process
   const result = await render({
@@ -153,7 +151,7 @@ async function run(args) {
     out,
     fps: values.fps,
     from: number(values, 'from', 0),
-    qp,
+    qp: number(values, 'qp', 0, 51),
     gop: number(values, 'gop', 1),
     codec: oneOf(values, 'codec', /** @type {const} */ (['h264', 'hevc'])),
     encoder: values.encoder,
@@ -166,20 +164,28 @@ async function run(args) {
   if (values.json) print(result);
   else say(summary(result));
   const wrong = result.verified.filter(({ same }) => !same);
-  const tinted = wrong.filter(({ shift }) => shift > highestShift(qp ?? 20));
-  if (wrong.length > tinted.length) {
+  if (wrong.length) {
     const list = wrong.map(({ frame, worst }) => `${frame} (around x ${worst.x}, y ${worst.y})`).join(', ');
     throw new Error(
-      `These frames do not show what the page draws: ${list}. Is something left over from another frame? "frameswarm check" finds out. If every frame builds on the one before, use --workers 1 --verify 0.`,
-    );
-  }
-  if (tinted.length) {
-    const list = tinted.map(({ frame, shift }) => `${frame} (off by ${shift.toFixed(1)} of 255)`).join(', ');
-    throw new Error(
-      `The colours of these frames are wrong: ${list}. Try again with --encoder ffmpeg, and please report this with the output of "frameswarm doctor".`,
+      [
+        `These frames do not show what the page draws: ${list}.`,
+        'Is something left over from another frame? "frameswarm check" finds out.',
+        'If every frame builds on the one before, use --workers 1 --verify 0.',
+        'If check finds nothing, try --encoder ffmpeg, and please report this with the output of "frameswarm doctor".',
+      ].join('\n'),
     );
   }
   return 0;
+}
+
+/**
+ * The name of the page, or of its folder if it is an index.html, with .mp4 at the end.
+ * @param {string} page
+ */
+export async function nameFor(page) {
+  const path = isUrl(page) ? new URL(page).pathname : (await findPage(page)).file;
+  const name = basename(path.replace(/[\\/]index\.html?$/i, '')).replace(/\.html?$/i, '');
+  return `${name.replace(/[<>:"|?*]/g, '-') || 'video'}.mp4`; // Windows does not allow these characters, or gives them a meaning
 }
 
 const MAX_FINDINGS = 20;

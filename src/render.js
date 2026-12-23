@@ -1,13 +1,16 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { addAudio, codecOf, ENCODERS, FfmpegSink, hasFfmpeg } from './ffmpeg.js';
-import { Swarm } from './swarm.js';
+import { dirname, resolve } from 'node:path';
+import { findChrome } from './chrome.js';
+import { addAudio, BusyError, canRead, codecOf, ENCODERS, FfmpegSink, hasFfmpeg } from './ffmpeg.js';
+import { findPage, isUrl, Swarm } from './swarm.js';
 import { countFrames, parseFps } from './fps.js';
 import { encodeAudio, isKnownToFail, probeEncoder, remember } from './helper.js';
 import { Scheduler } from './scheduler.js';
+import { startServer } from './server.js';
 import { Mp4Sink } from './sink.js';
+import { CrashError } from './worker.js';
 
 /**
  * @typedef {import('./index.js').RenderOptions} RenderOptions
@@ -16,7 +19,6 @@ import { Mp4Sink } from './sink.js';
  */
 
 const LONGEST_RUN_SECONDS = 60;
-const RAW_FRAMES_IN_FLIGHT = 4;
 
 /** More browsers than this fight over the GPU instead of feeding it. */
 const MAX_WORKERS = 6;
@@ -53,11 +55,8 @@ export function defaultWorkers(frames = Infinity) {
  * @param {string} page
  */
 async function durationInSource(page) {
-  if (/^https?:/.test(page)) return undefined;
-  const [file] = page.split(/[?#]/, 1);
-  const html = await readFile(file, 'utf8')
-    .catch(() => readFile(join(file, 'index.html'), 'utf8'))
-    .catch(() => '');
+  if (isUrl(page)) return undefined;
+  const html = await readFile((await findPage(page)).file, 'utf8');
   const lengths = [...html.matchAll(/\bwindow\.duration\s*=\s*(\d+(?:\.\d+)?)[ \t]*(?=[;,}<\r\n]|\/\/|$)/g)];
   return lengths.length ? Number(lengths.at(-1)?.[1]) : undefined;
 }
@@ -153,6 +152,16 @@ function switches(way, { codec, chromeArgs }) {
 }
 
 /**
+ * What has been started for a render, and what has to be cleaned up when it ends.
+ * @typedef {object} Site
+ * @property {Swarm} swarm
+ * @property {string} partial where to write before the video is complete
+ * @property {(Mp4Sink | FfmpegSink)[]} sinks
+ * @property {Promise<unknown>[]} errands what other browsers do on the side
+ * @property {AbortSignal} signal ends all of it
+ */
+
+/**
  * @param {Way} way
  * @param {Job} job
  * @returns {Promise<RenderResult | null>} null when this machine cannot do it this way
@@ -160,32 +169,62 @@ function switches(way, { codec, chromeArgs }) {
 async function renderVia(way, job) {
   const { page, root, size, timeout, angle, audio, signal } = job;
   signal?.throwIfAborted();
-  const partial = `${job.out}.${randomBytes(3).toString('hex')}.partial`; // two renders may have the same goal
   const chromeArgs = switches(way, job);
   const files = audio ? { audio } : undefined;
   const swarm = await Swarm.open({ page, root, size, files, timeout: timeout * 1000, chrome: job.chrome, angle, chromeArgs, log: job.onlog });
-  /** @type {(Mp4Sink | FfmpegSink)[]} */
-  const sinks = [];
-  // Without its browsers, the work comes to an end by itself. It is waited for, so that nothing is written after the cleaning up.
-  const stop = () => void swarm.close();
+  const ending = new AbortController();
+  /** @type {Site} */
+  const site = {
+    swarm,
+    partial: `${job.out}.${randomBytes(3).toString('hex')}.partial`, // two renders may have the same goal
+    sinks: [],
+    errands: [],
+    signal: ending.signal,
+  };
+  ending.signal.addEventListener('abort', () => void swarm.close(), { once: true });
+  const stop = () => ending.abort(signal?.reason);
   signal?.addEventListener('abort', stop, { once: true });
-  let result;
+  if (signal?.aborted) stop(); // while the page was looked for
+  /** @type {Awaited<ReturnType<typeof renderWith>>} */
+  let result = null;
   try {
-    signal?.throwIfAborted(); // while the page was looked for
-    result = await renderWith(swarm, sinks, partial, way, job);
-    signal?.throwIfAborted();
+    const rendered = await renderWith(site, way, job);
+    ending.signal.throwIfAborted();
+    result = rendered;
   } catch (error) {
-    await swarm.close();
-    for (const sink of sinks) await sink.close();
-    await rm(partial, { force: true });
-    throw signal?.aborted ? signal.reason : error;
+    ending.abort(error);
+    throw ending.signal.reason; // the first one: what is torn down now has errors of its own
   } finally {
     signal?.removeEventListener('abort', stop);
     await swarm.close();
+    await Promise.allSettled(site.errands);
+    for (const sink of site.sinks) await sink.close();
+    if (!result || result === 'untested') await rm(site.partial, { force: true });
   }
+  if (result === 'untested') return (await testAlone(way, job, await swarm.identity)) ? renderVia(way, job) : null;
   if (!result) return null;
-  await publish(partial, job.out);
+  await publish(site.partial, job.out);
   return { ...result, elapsed: job.since() };
+}
+
+/**
+ * Tests the encoder while nobody else is encoding. Some graphics cards take only a few videos at a time, and the browsers of
+ * the render may have taken all the places.
+ * @param {Way} way
+ * @param {Job} job
+ * @param {string} identity
+ */
+async function testAlone(way, job, identity) {
+  const server = await startServer({ root: null, onsocket: (_, socket) => socket.close() });
+  try {
+    const helper = { url: server.blank, chrome: findChrome(job.chrome), angle: job.angle, args: switches(way, job), signal: job.signal };
+    return (await probeEncoder(helper, job, identity)) !== null;
+  } catch {
+    job.signal?.throwIfAborted();
+    return false;
+  } finally {
+    server.close();
+  }
 }
 
 /**
@@ -204,33 +243,34 @@ async function publish(partial, out) {
 
 /**
  * The work itself. Whoever calls this has to clean up, and to give the file its name.
- * @param {Swarm} swarm
- * @param {(Mp4Sink | FfmpegSink)[]} sinks takes the one that is opened here
- * @param {string} partial where to write before the video is complete
+ * @param {Site} site
  * @param {Way} way
  * @param {Job} job
- * @returns {Promise<Omit<RenderResult, 'elapsed'> | null>}
+ * @returns {Promise<Omit<RenderResult, 'elapsed'> | null | 'untested'>} 'untested' if the encoder did not start for its test
  */
-async function renderWith(swarm, sinks, partial, way, job) {
-  const { audio, fps, gop, codec, qp, workers, signal, since } = job;
+async function renderWith({ swarm, partial, sinks, errands, signal }, way, job) {
+  const { audio, fps, gop, codec, qp, workers, since } = job;
+  const raw = way === 'ffmpeg';
   const helper = { url: swarm.server.blank, chrome: swarm.chrome, angle: job.angle, args: switches(way, job), signal };
   const { seek, loop, canvas, base, duration } = job;
-  const runtime = { fps, gop, qp, codec, seek, loop, canvas, base, duration, raw: way === 'ffmpeg' };
+  const runtime = { fps, gop, qp, codec, seek, loop, canvas, base, duration, raw, alone: workers === 1 };
   const launches = Array.from({ length: workers }, (_, i) => swarm.launch({ ...runtime, share: i / workers }, i));
-  for (const launch of launches) launch.catch(() => {}); // the first failure is reported below, the rest would be echoes
-  const probe = way === 'ffmpeg' ? null : swarm.identity.then((identity) => probeEncoder(helper, { codec, fps }, identity));
-  probe?.catch(() => {});
-  if (!probe) swarm.identity.then((identity) => remember({ identity })).catch(() => {}); // so that a new driver gets a new chance
-  const { info } = await Promise.race(launches);
-  const protect = () => {
-    if (swarm.server.uses(job.out)) throw new Error(`The page itself uses ${job.out}. Give the video another name.`);
+  const probe = raw ? null : swarm.identity.then((identity) => probeEncoder(helper, { codec, fps }, identity));
+  if (probe) errands.push(probe.catch(() => {}));
+  else swarm.identity.then((identity) => remember({ identity })).catch(() => {}); // so that a new driver gets a new chance
+
+  const { info, able } = await firstReady(launches, raw);
+  const protect = async () => {
+    if (await swarm.server.uses(job.out)) throw new Error(`The page itself uses ${job.out}. Give the video another name.`);
   };
-  protect();
-  const colours = await probe;
+  await protect();
+  /** @type {Awaited<ReturnType<typeof probeEncoder>> | undefined} */
+  const colours = await probe?.catch(() => undefined);
+  signal.throwIfAborted();
+  if (probe && colours === undefined) return 'untested';
   if (probe && !colours) return null;
-  if (info.raw && way !== 'ffmpeg') {
-    // Fine with a small chart, not with this size.
-    if (way === 'small direct')
+  if (!able) {
+    if (way === 'small direct' && !isSmall({ size: info, fps }))
       job.onlog('warning', `The canvas is ${info.width}x${info.height}, larger than the window. Pass that as the size, and the render starts sooner.`);
     return null;
   }
@@ -242,19 +282,18 @@ async function renderWith(swarm, sinks, partial, way, job) {
   const seconds = (total * fps.den) / fps.num;
   const { width, height } = info;
   const sound = { from, seconds, bitrate: job.audioBitrate };
-  const track = audio && way !== 'ffmpeg' ? encodeAudio({ ...helper, args: [] }, { name: 'audio', ...sound }) : Promise.resolve(null);
-  track.catch(() => {}); // surfaces when the sink waits for it
+  const track = audio && !raw ? soundtrack({ ...helper, args: job.chromeArgs }, audio, sound) : Promise.resolve(null);
+  errands.push(track.catch(() => {})); // surfaces when the sink waits for it
   const video = { out: partial, fps, gop, codec, width, height };
-  const sink =
-    way === 'ffmpeg'
-      ? await FfmpegSink.create({ ...video, encoder: job.encoder, qp, signal })
-      : await Mp4Sink.create({ ...video, total, audio: track, audioPackets: audio ? Math.ceil((seconds * 48000) / 1024) + 16 : 0 });
+  const sink = raw
+    ? await FfmpegSink.create({ ...video, total, encoder: job.encoder, qp, signal })
+    : await Mp4Sink.create({ ...video, total, audio: track, audioPackets: audio ? Math.ceil((seconds * 48000) / 1024) + 16 : 0 });
   sinks.push(sink);
 
-  const verified = await renderFrames({ swarm, launches, sink, total, squeeze: colours?.squeeze ?? false, job });
+  const { verified, browsers } = await renderFrames({ swarm, launches, sink, total, squeeze: colours?.squeeze ?? false, job });
   let bytes = await sink.finish({ audio: audio ?? null, ...sound });
   await sink.close();
-  if (audio && way !== 'ffmpeg' && !(await track)) {
+  if (audio && !raw && !(await track)) {
     const silent = `${partial}.silent`;
     await rename(partial, silent);
     try {
@@ -264,7 +303,7 @@ async function renderWith(swarm, sinks, partial, way, job) {
     }
     bytes = (await stat(partial)).size;
   }
-  protect();
+  await protect();
   const encoder = sink instanceof FfmpegSink ? sink.options.encoder : `${codec} in the browser${way === 'browser' ? '' : ', direct'}`;
   return {
     out: job.out,
@@ -275,28 +314,48 @@ async function renderWith(swarm, sinks, partial, way, job) {
     duration: seconds,
     bytes,
     encoder,
-    workers,
+    workers: browsers,
     startup,
     verified,
   };
 }
 
 /**
- * What the worst square of a picture has to reach. Encoders leave errors behind that grow with the quantizer. In a
- * detailed film they stay 7 dB above this line at any quality, while a small object in the wrong place ends up far below.
- * @param {number} qp
+ * Waits for the first browser that is ready to draw and to encode. If all are ready and none of them can encode, `able` is
+ * false. The first error ends the waiting.
+ * @param {ReturnType<Swarm['launch']>[]} launches
+ * @param {boolean} raw whether something else does the encoding
+ * @returns {Promise<{ info: import('./worker.js').PageInfo, able: boolean }>}
  */
-function lowestPsnr(qp) {
-  const step = 2 ** ((qp - 4) / 6); // between two values that H.264 and HEVC can tell apart
-  return 10 * Math.log10(255 ** 2 / (1000 + 0.1 * step ** 2));
+function firstReady(launches, raw) {
+  return new Promise((resolve, reject) => {
+    const answers = launches.map(async (launch) => {
+      const { info } = await launch;
+      if (raw || !info.raw) resolve({ info, able: true });
+      return info;
+    });
+    Promise.all(answers).then(([info]) => resolve({ info, able: false }), reject);
+  });
 }
 
 /**
- * How far the average of a colour channel may be off, of 255. Rounding moves it by one at most, and strong compression by
- * three. If someone mixed up the colour ranges, it is five or more.
- * @param {number} qp
+ * The sound, encoded by a browser. Null if ffmpeg has to add it to the finished video, because the browser has no AAC
+ * encoder or cannot read the file.
+ * @param {Parameters<typeof encodeAudio>[0]} helper
+ * @param {string} audio
+ * @param {{ from: number, seconds: number, bitrate: number }} sound
  */
-export const highestShift = (qp) => 2 + 2 ** ((qp - 4) / 6) / 32;
+async function soundtrack(helper, audio, sound) {
+  let reason = 'the browser cannot encode sound';
+  const track = await encodeAudio(helper, { name: 'audio', ...sound }).catch(({ message }) => {
+    reason = message.split('\n')[0].replace(/^\w*Error: /, ''); // what comes after that is where in our own script it happened
+    return null;
+  });
+  if (!track && !(await canRead(audio, helper.signal))) {
+    throw new Error(`Audio: ${reason}, and ${(await hasFfmpeg()) ? 'ffmpeg cannot read it either' : 'ffmpeg, which could help, was not found'}`);
+  }
+  return track;
+}
 
 /**
  * Without the keys that are there but undefined, which would hide a default.
@@ -310,7 +369,7 @@ function defined(values) {
 
 /**
  * Keeps every worker busy until all frames are in the sink. Workers that run out of frames to draw decode some of the
- * finished ones and measure them against the page. Returns these measurements.
+ * finished ones and measure them against the page. Returns these measurements, and how many browsers took part.
  * @param {{
  *   swarm: Swarm, launches: ReturnType<Swarm['launch']>[], sink: Mp4Sink | FfmpegSink, total: number,
  *   squeeze: boolean, job: Job,
@@ -321,6 +380,8 @@ async function renderFrames({ swarm, launches, sink, total, squeeze, job }) {
   const scheduler = new Scheduler({ total, workers: launches.length, gop, longest });
   /** @type {Map<number, import('./worker.js').Worker>} */
   const active = new Map();
+  const raw = sink instanceof FfmpegSink;
+  let browsers = launches.length;
   let frames = 0;
   /** @type {Verified[]} */
   const verified = [];
@@ -353,8 +414,7 @@ async function renderFrames({ swarm, launches, sink, total, squeeze, job }) {
     for (let i; (i = unverified.findIndex((frame) => sink.has(frame))) !== -1;) {
       const [frame] = unverified.splice(i, 1);
       try {
-        const measured = await worker.verify(frame, await sink.excerpt(frame));
-        verified.push({ frame, ...measured, same: measured.worst.psnr > lowestPsnr(job.qp) && measured.shift <= highestShift(job.qp) });
+        verified.push({ frame, ...(await worker.verify(frame, await sink.excerpt(frame))) });
       } catch (error) {
         unverified.push(frame); // for another browser, if there is one left
         swarm.excuse(error);
@@ -363,10 +423,30 @@ async function renderFrames({ swarm, launches, sink, total, squeeze, job }) {
     }
   };
 
-  /** @param {ReturnType<Swarm['launch']>} launch */
-  const operate = async (launch) => {
-    let { worker } = await launch;
+  /**
+   * Starts a browser in the place of one that has died.
+   * @param {import('./worker.js').Worker} dead
+   */
+  const replace = async ({ options: { page, slot } }) => {
     for (;;) {
+      const { worker, info } = await swarm.launch(page, slot);
+      if (raw || !info.raw) return worker;
+      await swarm.retire(worker);
+      swarm.excuse(new CrashError('The video encoder does not take another video'));
+    }
+  };
+
+  /**
+   * Browsers that could not encode while others did.
+   * @type {import('./worker.js').Worker[]}
+   */
+  const refused = [];
+
+  /** @param {import('./worker.js').Worker} first */
+  const operate = async (first) => {
+    let current = first;
+    for (;;) {
+      const worker = current; // some of the callbacks below may come when it has been replaced already
       const { id } = worker;
       const run = await claim(id);
       if (!run) return compare(worker);
@@ -377,24 +457,40 @@ async function renderFrames({ swarm, launches, sink, total, squeeze, job }) {
         onprogress?.({ frames: Math.min(++frames, total), total, seconds: since() });
       };
       active.set(id, worker);
-      sink.begin(id, run.from);
-      if (sink instanceof FfmpegSink) worker.allow(RAW_FRAMES_IN_FLIGHT);
+      sink.begin(id, run.from, () => worker.cancel());
       try {
         await worker.render({ ...run, squeeze });
         await sink.end(id, worker.stream);
         scheduler.finished(id);
       } catch (error) {
+        if (error instanceof BusyError) {
+          scheduler.failed(id, ({ from }) => from);
+          refused.push(worker);
+          return;
+        }
         swarm.excuse(error);
         scheduler.failed(id, (lost) => sink.abandon(id, lost));
         active.delete(id);
         await swarm.retire(worker);
-        ({ worker } = await swarm.launch(worker.options.page, worker.options.slot));
+        current = await replace(worker);
       }
     }
   };
-  await Promise.all(launches.map(operate));
+  await Promise.all(
+    launches.map(async (launch) => {
+      const { worker, info } = await launch;
+      if (raw || !info.raw) return operate(worker);
+      browsers--; // At least one can encode, see `firstReady`.
+      await swarm.retire(worker);
+    }),
+  );
+  browsers -= refused.length;
+  // Perhaps the others had finished before the last one was refused. Then its frames are still missing, but now there is a place.
+  for (const worker of refused) await operate(worker);
+  if (browsers < launches.length)
+    job.onlog('warning', `Only ${browsers} of ${launches.length} browsers could encode. The graphics card may not take more videos at a time.`);
   if (unverified.length) job.onlog('warning', `${unverified.length} ${unverified.length === 1 ? 'frame was' : 'frames were'} not compared with the page.`);
-  return verified.sort((a, b) => a.frame - b.frame);
+  return { verified: verified.sort((a, b) => a.frame - b.frame), browsers };
 }
 
 /**

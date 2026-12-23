@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Chrome } from './chrome.js';
@@ -16,16 +17,13 @@ const AUDIO = await readFile(new URL('./page/audio.js', import.meta.url), 'utf8'
 export async function inEmptyPage({ url, chrome: executable, angle, args, signal }, work) {
   const profile = await acquireProfile('helper');
   try {
-    const chrome = await Chrome.launch({ executable, profile: profile.dir, angle, args });
-    const stop = () => void chrome.close();
-    signal?.addEventListener('abort', stop, { once: true });
+    const chrome = await Chrome.launch({ executable, profile: profile.dir, angle, args, signal });
     try {
-      signal?.throwIfAborted();
       const page = await chrome.firstPage({ width: 100, height: 100 });
-      await page.send('Page.navigate', { url });
+      const { errorText } = await page.send('Page.navigate', { url });
+      if (errorText) throw new Error(`Could not open an empty page: ${errorText}`); // Chrome shows one of its own instead, where nothing works
       return await work(page, chrome);
     } finally {
-      signal?.removeEventListener('abort', stop);
       await chrome.close();
     }
   } finally {
@@ -51,10 +49,15 @@ export async function encodeAudio(options, { name, from, seconds, bitrate }) {
 }
 
 /** @typedef {{ squeeze: boolean, error: number }} Colours `squeeze`: colours need preparing; `error`: what is left, in 8-bit steps */
+/** @typedef {Record<string, Colours | { failed: number }>} Results by encoder. `failed` is the time when it did. */
+
+/** An encoder that was not there gets another chance after a day. Other programs may have been using it. */
+const FAILURE_LASTS_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Has the browser encode a colour chart, decodes it and measures the result. Returns null when there is no hardware
- * encoder or its colours are wrong. The answer is remembered until browser, graphics card or driver change.
+ * encoder or its colours are wrong. The answer is remembered until browser, graphics card or driver change. If the encoder
+ * does not start, this fails, and nothing is remembered.
  * @param {Parameters<typeof inEmptyPage>[0]} options
  * @param {{ codec: 'h264' | 'hevc', fps: import('./fps.js').Fps }} video
  * @param {string} identity what the browser runs on, see `Chrome.identity`
@@ -62,11 +65,22 @@ export async function encodeAudio(options, { name, from, seconds, bitrate }) {
  */
 export async function probeEncoder(options, video, identity) {
   const key = nameOf(options, video.codec, identity);
-  const { results } = await recall();
-  if (key in results) return results[key];
+  const known = lookUp((await recall()).results, key);
+  if (known !== undefined) return known;
   const colours = await inEmptyPage(options, (page) => page.evaluate(`${RUNTIME}\nwindow.__frameswarm.probe(${JSON.stringify(video)})`));
-  await remember({ identity, results: { [key]: colours } });
+  await remember({ identity, results: { [key]: colours ?? { failed: Date.now() } } });
   return colours;
+}
+
+/**
+ * @param {Results} results
+ * @param {string} key
+ * @returns {Colours | null | undefined} null for an encoder that has failed, undefined for one that has to be tested
+ */
+function lookUp(results, key) {
+  const known = results[key];
+  if (!known || 'squeeze' in known) return known || undefined;
+  return Math.abs(Date.now() - known.failed) < FAILURE_LASTS_MS ? null : undefined;
 }
 
 /**
@@ -76,10 +90,10 @@ export async function probeEncoder(options, video, identity) {
  */
 export async function isKnownToFail(options, codec) {
   const { identity, results } = await recall();
-  return results[nameOf(options, codec, identity)] === null;
+  return lookUp(results, nameOf(options, codec, identity)) === null;
 }
 
-/** @returns {Promise<{ identity: string, results: Record<string, Colours | null> }>} */
+/** @returns {Promise<{ identity: string, results: Results }>} */
 async function recall() {
   try {
     const { identity = '', results = {} } = JSON.parse(await readFile(join(cacheRoot(), 'encoders.json'), 'utf8'));
@@ -89,13 +103,14 @@ async function recall() {
   }
 }
 
-/** @param {{ identity: string, results?: Record<string, Colours | null> }} news */
+/** @param {{ identity: string, results?: Results }} news */
 export async function remember({ identity, results }) {
   const known = await recall();
   if (known.identity === identity && !results) return;
   const file = join(cacheRoot(), 'encoders.json');
-  await writeFile(`${file}.${process.pid}`, JSON.stringify({ identity, results: { ...known.results, ...results } }, null, 2));
-  await rename(`${file}.${process.pid}`, file);
+  const draft = `${file}.${randomBytes(3).toString('hex')}`;
+  await writeFile(draft, JSON.stringify({ identity, results: { ...known.results, ...results } }, null, 2));
+  await rename(draft, file);
 }
 
 /**

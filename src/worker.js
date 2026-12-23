@@ -7,6 +7,8 @@ const VIDEO = 1;
 const RAW = 2;
 const STILL = 3;
 const HEADER = 8;
+/** Profiles to try before a browser counts as one that does not start. */
+const MAX_PROFILES = 3;
 
 /** The page itself is at fault. It would fail again in any other browser, so the render ends here. */
 export class PageError extends Error {}
@@ -14,14 +16,14 @@ export class PageError extends Error {}
 /** The browser, its GPU process or its encoder died. Another browser may well finish the job. */
 export class CrashError extends Error {}
 
-/** @typedef {Pick<import('./index.js').Verified, 'psnr' | 'worst' | 'shift'>} Measured */
+/** @typedef {Omit<import('./index.js').Verified, 'frame'>} Measured */
 
 /**
  * @typedef {object} PageInfo what a page reports once it can draw
  * @property {number} width
  * @property {number} height
  * @property {number | null} duration
- * @property {boolean} raw the browser cannot encode and will send raw frames
+ * @property {boolean} raw the browser cannot encode and will send raw frames, or was asked to
  */
 
 /**
@@ -43,7 +45,13 @@ export class Worker {
   #complaints = [];
   /** @type {ReturnType<typeof launch> | undefined} */
   #browser;
+  /** Ends a browser that is still starting. */
+  #ending = new AbortController();
   #run = 0;
+  /** Whether the page has been ready to draw. */
+  #ready = false;
+  /** Whoever should say something next. */
+  #partner = 'the browser';
   /** Parameters of the video this browser encodes, known before the first frame arrives. @type {{ codec: string, record: Buffer } | null} */
   stream = null;
   /** @type {Promise<void> | undefined} */
@@ -58,8 +66,8 @@ export class Worker {
 
   /**
    * @param {number} id
-   * @param {{ url: string, socketUrl: string, viewport: { width: number, height: number }, timeout: number, page: object, chrome: string, slot: number, angle?: string, chromeArgs?: string[] }} options
-   *   `page` is handed to the runtime, `slot` chooses the browser profile
+   * @param {{ url: string, forget: boolean, socketUrl: string, viewport: { width: number, height: number }, timeout: number, page: object, chrome: string, slot: number, angle?: string, chromeArgs?: string[] }} options
+   *   `forget` clears what the page has stored in this browser before, `page` is handed to the runtime, `slot` chooses the browser profile
    */
   constructor(id, options) {
     this.id = id;
@@ -71,10 +79,16 @@ export class Worker {
    * @returns {Promise<PageInfo>}
    */
   async start() {
-    const { url, socketUrl, viewport, timeout, page: config, chrome: executable, slot, angle, chromeArgs } = this.options;
-    this.#browser = launch({ executable, slot, angle, args: chromeArgs });
     const ready = this.#expect('ready');
-    ready.catch(() => {}); // may fail before anyone waits for it
+    const opening = this.#open();
+    for (const promise of [ready, opening]) promise.catch(() => {}); // one may fail while nobody waits for it
+    await Promise.race([opening, ready]); // a server can stay silent for ever, but `ready` fails when the time is up
+    return ready;
+  }
+
+  async #open() {
+    const { url, forget, socketUrl, viewport, timeout, page: config, chrome: executable, slot, angle, chromeArgs } = this.options;
+    this.#browser = launch({ executable, slot, angle, args: chromeArgs, signal: this.#ending.signal });
     const { chrome } = await this.#browser;
     this.onbrowser(chrome);
     chrome.cdp.on('disconnected', () => this.#fail(new CrashError('The browser exited')));
@@ -83,15 +97,21 @@ export class Worker {
     page.on('Runtime.exceptionThrown', ({ exceptionDetails }) => this.#complain(describeException(exceptionDetails)));
     page.on('Log.entryAdded', ({ entry }) => entry.level === 'error' && this.#complain(`${entry.text} ${entry.url ?? ''}`.trim()));
     page.on('Runtime.consoleAPICalled', ({ type, args }) => this.onlog(type, args.map(describeArgument).join(' ')));
+    page.on('Page.javascriptDialogOpening', ({ type, message }) => {
+      this.onlog('warning', `The page has opened a dialog: ${message}`);
+      page.send('Page.handleJavaScriptDialog', { accept: type !== 'prompt' }).catch(() => {}); // nobody else would, and the page waits for it
+    });
     const start = `window.__frameswarm.start(${JSON.stringify({ ...config, socket: socketUrl + this.id, loadTimeout: timeout })})`;
     await Promise.all([
       page.send('Log.enable'),
       page.send('Page.setBypassCSP', { enabled: true }), // a strict policy would forbid the socket
       page.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (window === top) { ${RUNTIME}\n${start}; }` }),
+      forget && page.send('Storage.clearDataForOrigin', { origin: new URL(url).origin, storageTypes: 'all' }),
     ]);
+    this.#partner = url;
     const { errorText } = await page.send('Page.navigate', { url });
     if (errorText) throw new PageError(`Could not open ${url}: ${errorText}`);
-    return ready;
+    this.#partner = 'the page';
   }
 
   /** @param {import('./websocket.js').WebSocketConnection} socket */
@@ -100,7 +120,9 @@ export class Worker {
     socket.ontext = (text) => this.#receive(JSON.parse(text));
     socket.onbinary = (data) => this.#receiveBinary(data);
     socket.onclose = () => {
-      if (this.#socket === socket) this.#fail(new CrashError('The page went away'));
+      if (this.#socket !== socket) return;
+      if (this.#ready) this.#fail(new CrashError('The page went away'));
+      else this.#socket = null; // it is loading itself once more, as development servers make it do
     };
   }
 
@@ -120,6 +142,11 @@ export class Worker {
    */
   stopBefore(at) {
     return this.#request('limited', { type: 'limit', run: this.#run, at });
+  }
+
+  /** Ends the current run as soon as possible, and does not wait for it. */
+  cancel() {
+    this.#socket?.send(JSON.stringify({ type: 'limit', run: this.#run, at: 0 }));
   }
 
   /**
@@ -166,6 +193,7 @@ export class Worker {
   close() {
     this.#fail(new Error('The render has ended')); // for whoever still waits for an answer
     this.#closing ??= (async () => {
+      this.#ending.abort();
       const browser = await this.#browser?.catch(() => null);
       await browser?.chrome.close();
       await browser?.profile.release();
@@ -180,8 +208,9 @@ export class Worker {
   #expect(reply) {
     if (this.#error) return Promise.reject(this.#error);
     this.#watchdog ??= setTimeout(() => {
-      const seconds = Math.round(this.options.timeout / 1000);
-      if (this.#replies.size) this.#fail(new CrashError(`No sign of life from the page for ${seconds} s`));
+      const message = `No sign of life from ${this.#partner} for ${Math.round(this.options.timeout / 1000)} s`;
+      // Once a page has been able to draw, it is worth another try.
+      if (this.#replies.size) this.#fail(this.#ready ? new CrashError(message) : new PageError(message));
     }, this.options.timeout + 5000).unref();
     this.#watchdog.refresh();
     return new Promise((resolve, reject) => this.#replies.set(reply, { resolve, reject }));
@@ -212,14 +241,16 @@ export class Worker {
     this.#watchdog?.refresh();
     switch (message.type) {
       case 'ready':
+        this.#ready = true;
+        return this.#answer('ready', message);
       case 'done':
-        return this.#answer(message.type, message);
+        return this.#answer('done', message);
       case 'limited':
         return this.#answer('limited', message.at);
       case 'waiting':
         return this.onlog('warning', `Still waiting for the page: ${message.message}`);
       case 'verified':
-        return this.#answer('verified', { psnr: message.psnr, worst: message.worst, shift: message.shift });
+        return this.#answer('verified', { psnr: message.psnr, worst: message.worst, shift: message.shift, same: message.same });
       case 'codec':
         this.stream = { codec: message.codec, record: Buffer.from(message.description, 'base64') };
         return;
@@ -266,15 +297,26 @@ export class Worker {
   }
 }
 
-/** @param {{ executable: string, slot: number, angle?: string, args?: string[] }} options */
-async function launch({ executable, slot, angle, args }) {
-  const profile = await acquireProfile('page', slot);
+/**
+ * Starts a browser. If that fails, the profile may be the reason, for example because a stray browser still uses it. So
+ * the next ones get a try, while the first stays locked.
+ * @param {{ executable: string, slot: number, angle?: string, args?: string[], signal: AbortSignal }} options
+ */
+async function launch({ slot, signal, ...options }) {
+  const tried = [];
   try {
-    return { profile, chrome: await Chrome.launch({ executable, profile: profile.dir, angle, args }) };
-  } catch (error) {
-    if (error instanceof SetupError) throw error;
-    // Most likely a stray browser still uses this profile. Keep it locked, so that the next attempt takes another one.
-    throw new CrashError(/** @type {Error} */ (error).message);
+    for (;;) {
+      const profile = await acquireProfile('page', slot);
+      try {
+        return { profile, chrome: await Chrome.launch({ ...options, profile: profile.dir, signal }) };
+      } catch (error) {
+        tried.push(profile);
+        if (error instanceof SetupError || signal.aborted) throw error;
+        if (tried.length === MAX_PROFILES) throw new CrashError(/** @type {Error} */ (error).message);
+      }
+    }
+  } finally {
+    for (const profile of tried) await profile.release();
   }
 }
 

@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { pipeline } from 'node:stream';
 import { acceptWebSocket } from './websocket.js';
 
 /** @type {Record<string, string>} */
@@ -49,10 +50,15 @@ const TYPES = {
 export async function startServer({ root, files = {}, onsocket }) {
   const secret = `/__frameswarm-${randomBytes(16).toString('hex')}`;
   /** Every file that has been asked for. */
-  const used = new Set(Object.values(files).map(nameOf));
+  const used = new Set();
+  for (const file of Object.values(files)) used.add(identify(await stat(file, { bigint: true }), file));
 
   let host = '';
-  const server = createServer(async (request, response) => {
+  /**
+   * @param {import('node:http').IncomingMessage} request
+   * @param {import('node:http').ServerResponse} response
+   */
+  async function answer(request, response) {
     if (request.headers.host !== host) {
       response.writeHead(403).end(); // another site whose name was pointed at this address
       return;
@@ -64,35 +70,35 @@ export async function startServer({ root, files = {}, onsocket }) {
     const path = pathOf(request.url);
     const own = path?.startsWith(secret + '/') ? files[path.slice(secret.length + 1)] : undefined;
     const file = own ?? (root && path && inside(root, path));
-    const info = file ? await stat(file).catch(() => null) : null;
+    const info = file ? await stat(file, { bigint: true }).catch(() => null) : null;
     if (!file || !info?.isFile()) {
       response.writeHead(path === '/favicon.ico' ? 204 : 404).end(); // browsers ask for an icon on their own
       return;
     }
-    used.add(nameOf(file));
+    used.add(identify(info, file));
     const headers = {
       'Content-Type': TYPES[extname(file).toLowerCase()] || 'application/octet-stream',
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'no-store', // the port is a new one every time, so a cached copy would never be used again
     };
-    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range || '');
-    const start = range ? Number(range[1]) : 0;
-    const end = range?.[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;
-    if (range && start >= info.size) {
-      response.writeHead(416, { 'Content-Range': `bytes */${info.size}` }).end();
+    const size = Number(info.size);
+    const [, first, last] = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '') ?? [];
+    const isRange = first !== undefined && !(last && Number(last) < Number(first)); // "5-4" counts as not asked for
+    const start = isRange ? Number(first) : 0;
+    const end = isRange && last ? Math.min(Number(last), size - 1) : size - 1;
+    if (isRange && start >= size) {
+      response.writeHead(416, { 'Content-Range': `bytes */${size}` }).end();
       return;
     }
-    response.writeHead(range ? 206 : 200, {
+    response.writeHead(isRange ? 206 : 200, {
       ...headers,
-      'Content-Length': info.size ? end - start + 1 : 0,
-      ...(range && { 'Content-Range': `bytes ${start}-${end}/${info.size}` }),
+      'Content-Length': size ? end - start + 1 : 0,
+      ...(isRange && { 'Content-Range': `bytes ${start}-${end}/${size}` }),
     });
-    if (request.method === 'HEAD' || !info.size) response.end();
-    else
-      createReadStream(file, { start, end })
-        .on('error', () => response.destroy())
-        .pipe(response);
-  });
+    if (request.method === 'HEAD' || !size) response.end();
+    else pipeline(createReadStream(file, { start, end }), response, () => {}); // closes the file, too, when the browser has seen enough
+  }
+  const server = createServer((request, response) => void answer(request, response).catch(() => response.destroy()));
 
   server.on('upgrade', (request, socket, head) => {
     const path = request.url || '';
@@ -114,8 +120,11 @@ export async function startServer({ root, files = {}, onsocket }) {
     /** An empty page of the same origin, and the folder `files` are served from. */
     blank: `http://${host}${secret}/`,
     socketUrl: `ws://${host}${secret}/ws/`,
-    /** Whether the page has loaded this file. @param {string} file an absolute path */
-    uses: (file) => used.has(nameOf(file)),
+    /** Whether the page has loaded this file. @param {string} file */
+    uses: async (file) => {
+      const info = await stat(file, { bigint: true }).catch(() => null);
+      return info !== null && used.has(identify(info, file));
+    },
     close: () => {
       server.closeAllConnections();
       server.close();
@@ -123,8 +132,13 @@ export async function startServer({ root, files = {}, onsocket }) {
   };
 }
 
-/** Windows and macOS do not tell upper and lower case apart in file names. @param {string} file */
-const nameOf = (file) => (process.platform === 'linux' ? file : file.toLowerCase());
+/**
+ * A file can have many names, through links and through upper and lower case, but only one number on its disk. Some network
+ * drives have no such numbers.
+ * @param {import('node:fs').BigIntStats} info
+ * @param {string} file
+ */
+const identify = ({ dev, ino }, file) => (ino ? `${dev}:${ino}` : resolve(file).toLowerCase());
 
 /**
  * The decoded path of a request, or null when it is malformed.

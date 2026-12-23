@@ -9,9 +9,9 @@ async function encodeAudio({ url, from, seconds, bitrate }) {
   const LEAD = 2 * PACKET;
 
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`Audio: HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const decoded = await new OfflineAudioContext(2, 1, RATE).decodeAudioData(await response.arrayBuffer()).catch(() => {
-    throw new Error('Audio: the browser cannot decode this file');
+    throw new Error('the browser cannot decode this file');
   });
   const sound = decoded.numberOfChannels > 2 ? await mixDown(decoded) : decoded;
   const channels = Math.min(2, sound.numberOfChannels);

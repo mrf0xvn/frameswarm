@@ -49,6 +49,9 @@ async function run(args, signal) {
   return Buffer.concat(output);
 }
 
+/** A hardware encoder has failed while others were running. Many graphics cards take only a few videos at a time. */
+export class BusyError extends Error {}
+
 /** Names of the encoders that can be asked for. */
 export const ENCODERS = Object.keys(QUALITY);
 
@@ -64,19 +67,32 @@ export function hasFfmpeg() {
 }
 
 /**
- * The first encoder that really works on this machine. Being listed by `ffmpeg -encoders` says nothing about the hardware.
+ * The first encoder that really works on this machine and for this size. Being listed by `ffmpeg -encoders` says nothing
+ * about the hardware, and many graphics cards stop at 4096 pixels.
  * @param {'h264' | 'hevc'} codec
- * @param {AbortSignal} [signal]
+ * @param {{ width: number, height: number, signal?: AbortSignal }} [video]
  */
-export async function pickEncoder(codec, signal) {
+export async function pickEncoder(codec, { width, height, signal } = { width: 1920, height: 1080 }) {
   for (const name of PREFERENCE[codec]) {
-    const works = await run(['-f', 'lavfi', '-i', 'color=s=256x256:d=0.1', '-c:v', name, '-f', 'null', '-'], signal).then(
+    const works = await run(['-f', 'lavfi', '-i', `color=s=${width}x${height}:d=0.1`, '-c:v', name, '-f', 'null', '-'], signal).then(
       () => true,
       () => false,
     );
     if (works) return name;
   }
   throw new Error(`ffmpeg has no working ${codec} encoder`);
+}
+
+/**
+ * Whether ffmpeg is there and finds sound in this file.
+ * @param {string} audio
+ * @param {AbortSignal} [signal]
+ */
+export function canRead(audio, signal) {
+  return run(['-i', audio, '-map', '0:a:0', '-t', '0.1', '-f', 'null', '-'], signal).then(
+    () => true,
+    () => false,
+  );
 }
 
 /**
@@ -97,7 +113,7 @@ export function addAudio({ video, audio, out, from, seconds, bitrate, signal }) 
  * Used when the browser has no hardware encoder, or when an encoder is asked for by name.
  */
 export class FfmpegSink {
-  /** @type {Map<number, { child: import('node:child_process').ChildProcess, closed: Promise<any[]>, from: number, frames: number, path: string, stderr: string }>} */
+  /** @type {Map<number, { child: import('node:child_process').ChildProcess, closed: Promise<any[]>, ending: boolean, from: number, frames: number, path: string, stderr: string }>} */
   #open = new Map();
   /** @type {{ from: number, frames: number, path: string }[]} */
   #parts = [];
@@ -105,15 +121,15 @@ export class FfmpegSink {
   #closed = false;
 
   /**
-   * @param {{ out: string, folder: string, encoder: string, qp: number, gop: number, fps: { num: number, den: number }, width: number, height: number, signal?: AbortSignal }} options
+   * @param {{ out: string, folder: string, total: number, encoder: string, qp: number, gop: number, fps: { num: number, den: number }, width: number, height: number, signal?: AbortSignal }} options
    */
   constructor(options) {
     this.options = options;
   }
 
-  /** @param {{ out: string, codec: 'h264' | 'hevc', encoder: string | null, qp: number, gop: number, fps: { num: number, den: number }, width: number, height: number, signal?: AbortSignal }} options */
+  /** @param {{ out: string, total: number, codec: 'h264' | 'hevc', encoder: string | null, qp: number, gop: number, fps: { num: number, den: number }, width: number, height: number, signal?: AbortSignal }} options */
   static async create({ codec, encoder, ...options }) {
-    const name = encoder ?? (await pickEncoder(codec, options.signal));
+    const name = encoder ?? (await pickEncoder(codec, options));
     const folder = await mkdtemp(join(dirname(resolve(options.out)), '.frameswarm-'));
     return new FfmpegSink({ ...options, encoder: name, folder });
   }
@@ -121,8 +137,9 @@ export class FfmpegSink {
   /**
    * @param {number} worker
    * @param {number} from
+   * @param {() => void} failed called if ffmpeg ends before it should. The reason comes from `end`.
    */
-  begin(worker, from) {
+  begin(worker, from, failed) {
     if (this.#closed) throw new Error('The render has ended'); // or this ffmpeg would wait for frames for ever
     const { folder, encoder, qp, gop, fps, width, height } = this.options;
     const path = join(folder, `${this.#count++}.mp4`); // Matroska would round the time of every frame to a millisecond
@@ -134,7 +151,9 @@ export class FfmpegSink {
       '-c:v', encoder, ...(codecOf(encoder) === 'hevc' ? ['-tag:v', 'hvc1'] : []), ...QUALITY[encoder](qp), '-g', `${gop}`, '-pix_fmt', encoder.startsWith('lib') ? 'yuv420p' : 'nv12', ...BT709, path,
     ]; // prettier-ignore
     const child = spawn(FFMPEG, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
-    const part = { child, closed: once(child, 'close'), from, frames: 0, path, stderr: '' };
+    const part = { child, closed: once(child, 'close'), ending: false, from, frames: 0, path, stderr: '' };
+    const over = () => part.ending || failed();
+    part.closed.then(over, over);
     child.stderr.on('data', (chunk) => (part.stderr += chunk));
     child.stdin.on('error', () => {}); // reported through the exit code
     this.#open.set(worker, part);
@@ -159,10 +178,15 @@ export class FfmpegSink {
   async end(worker) {
     const part = this.#open.get(worker);
     if (!part) return;
-    this.#open.delete(worker);
+    part.ending = true;
     part.child.stdin?.end();
     const [code] = await part.closed;
-    if (code !== 0) throw new Error(`${this.options.encoder} failed (${code}): ${part.stderr.trim().slice(-1000)}`);
+    this.#open.delete(worker);
+    if (code !== 0) {
+      const { encoder } = this.options;
+      const message = `${encoder} failed (${code}): ${part.stderr.trim().slice(-1000)}`;
+      throw this.#open.size && !encoder.startsWith('lib') ? new BusyError(message) : new Error(message);
+    }
     this.#parts.push(part);
   }
 
@@ -207,9 +231,11 @@ export class FfmpegSink {
    * @param {{ audio: string | null, from: number, seconds: number, bitrate: number }} options
    */
   async finish({ audio, from, seconds, bitrate }) {
-    const { out, folder, fps, signal } = this.options;
+    const { out, folder, total, fps, signal } = this.options;
     const list = join(folder, 'list.txt');
     this.#parts.sort((a, b) => a.from - b.from);
+    const end = this.#parts.reduce((next, part) => (part.from === next ? next + part.frames : NaN), 0);
+    if (end !== total) throw new Error('Some frames did not arrive');
     // The length says where the next part starts. Left to itself, ffmpeg would guess it from the last frame.
     const entry = (/** @type {{ path: string, frames: number }} */ { path, frames }) =>
       `file '${path.replaceAll('\\', '/').replaceAll("'", "'\\''")}'\nduration ${((frames * fps.den) / fps.num).toFixed(6)}\n`;
@@ -226,13 +252,18 @@ export class FfmpegSink {
    * @param {number} worker
    */
   #kill(worker) {
-    this.#open.get(worker)?.child.kill('SIGKILL');
+    const part = this.#open.get(worker);
+    if (!part) return;
+    part.ending = true;
+    part.child.kill('SIGKILL');
     this.#open.delete(worker);
   }
 
   async close() {
     this.#closed = true;
+    const parts = [...this.#open.values()];
     for (const worker of [...this.#open.keys()]) this.#kill(worker);
+    await Promise.allSettled(parts.map(({ closed }) => closed)); // until then, Windows does not let go of the files
     await rm(this.options.folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }

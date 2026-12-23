@@ -93,10 +93,10 @@ test('every sample is where the index says, for groups and sound of uneven lengt
 
   const table = picture.mdia[0].minf[0].stbl[0];
   assert.deepEqual(words(table.stss[0]).slice(1), [4, 1, 61, 121, 181], 'keyframes');
-  assert.deepEqual(words(table.stts[0]), [0, 1, 187, 1001 * 512]);
+  assert.deepEqual(words(table.stts[0]), [0, 1, 187, 1001]);
   const [, , , timescale, duration] = words(picture.mdia[0].mdhd[0]);
-  assert.equal(timescale, 30000 * 512);
-  assert.equal(duration, 187 * 1001 * 512);
+  assert.equal(timescale, 30000);
+  assert.equal(duration, 187 * 1001);
   assert.ok(table.stsd[0].includes(Buffer.from('nclx\0\x01\0\x01\0\x01\0', 'latin1')), 'BT.709, limited range');
 
   const [, entries, length, priming, rate] = words(sound.edts[0].elst[0]);
@@ -122,5 +122,21 @@ test('sound that is longer than the picture is cut by the edit list', async () =
   await writer.finish(VIDEO, audio);
   await writer.close();
   const [, sound] = boxes(await readFile(path)).moov[0].trak;
-  assert.equal(words(sound.edts[0].elst[0])[2], 3 * 1001 * 512);
+  assert.equal(words(sound.edts[0].elst[0])[2], 3 * 1001);
+});
+
+test('hours at a broken frame rate, with nothing but keyframes', async () => {
+  const frames = 3 * 107892; // three hours
+  const writes = [];
+  const file = { write: async (data, _offset, _length, position) => void (data.length > 100 && writes.push([position, data])) };
+  const writer = new Mp4Writer(file, 16 + 24 * frames + 4096);
+  const nothing = Buffer.alloc(1);
+  for (let i = 0; i < frames; i++) await writer.writeGroup([nothing]);
+  await writer.finish(VIDEO, null);
+  const [[position, head]] = writes;
+  assert.equal(position, 0);
+  const picture = boxes(head.subarray(0, head.lastIndexOf('free') - 4)).moov[0].trak[0].mdia[0];
+  const [, , , timescale, duration] = words(picture.mdhd[0]);
+  assert.equal(duration / timescale, (frames * 1001) / 30000);
+  assert.equal(words(picture.minf[0].stbl[0].stss[0])[1], frames);
 });

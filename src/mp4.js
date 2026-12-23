@@ -21,8 +21,11 @@ import { open } from 'node:fs/promises';
  */
 
 const AAC_FRAME = 1024;
-/** Ticks per frame at an integer frame rate. The same choice as ffmpeg: 15360 per second at 30 fps. */
-const TICKS = 512;
+/**
+ * The clock of the file ticks at least this often per second. The same choice as ffmpeg: 15360 at 30 fps, 30000 at 29.97.
+ * A much faster one would run out of its 32 bits within minutes.
+ */
+const TICKS_PER_SECOND = 10000;
 const FIXED_BOXES = 4096; // room for every box whose size does not grow with the video
 const MDAT_HEADER = 16;
 
@@ -140,8 +143,10 @@ export class Mp4Writer {
    */
   #index(video, audio) {
     const frames = this.#sizes.length;
-    const timescale = video.fps.num * TICKS;
-    const delta = video.fps.den * TICKS;
+    let ticks = 1;
+    while (video.fps.num * ticks < TICKS_PER_SECOND) ticks *= 2;
+    const timescale = video.fps.num * ticks;
+    const delta = video.fps.den * ticks;
     const duration = frames * delta;
     let keyframe = 1;
     const keyframes = this.#videoChunks.map((chunk) => (keyframe += chunk.samples) - chunk.samples);
@@ -235,7 +240,7 @@ function sampleTable({ entry, timing, keyframes, sizes, chunks }) {
     'stbl',
     full('stsd', 0, 0, u32(1), entry),
     full('stts', 0, 0, timing),
-    ...(keyframes ? [full('stss', 0, 0, u32(keyframes.length, ...keyframes))] : []),
+    ...(keyframes ? [full('stss', 0, 0, u32(keyframes.length), list32(keyframes))] : []),
     full('stsc', 0, 0, u32(map.length / 3), list32(map)),
     full('stsz', 0, 0, u32(0, sizes.length), list32(sizes)),
     long ? full('co64', 0, 0, u32(offsets.length), list64(offsets)) : full('stco', 0, 0, u32(offsets.length), list32(offsets)),

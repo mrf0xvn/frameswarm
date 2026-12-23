@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,6 +49,8 @@ test('serves ranges, for media elements', async () => {
   assert.equal(part.body, '234');
   assert.equal(part.headers['content-range'], 'bytes 2-4/10');
   assert.equal((await get('/data.bin', { Range: 'bytes=99-' })).status, 416);
+  const all = await get('/data.bin', { Range: 'bytes=5-4' });
+  assert.deepEqual([all.status, all.body], [200, '0123456789'], 'a range that ends before it starts is none');
 });
 
 test('keeps to its folder', async () => {
@@ -63,6 +65,17 @@ test('survives malformed paths', async () => {
 
 test('answers only to its own name', async () => {
   assert.equal((await get('/data.bin', { Host: 'evil.example' })).status, 403);
+});
+
+test('knows which files have been used, under any name', async () => {
+  const link = join(folder, 'link');
+  await symlink(join(folder, 'site'), link, 'junction');
+  assert.equal(await server.uses(join(link, 'page two.html')), false, 'not there');
+  await writeFile(join(folder, 'site', 'page two.html'), '<p>page');
+  assert.equal(await server.uses(join(link, 'page two.html')), false, 'not asked for');
+  await get('/page%20two.html');
+  assert.equal(await server.uses(join(link, 'page two.html')), true);
+  assert.equal(await server.uses(join(folder, 'secret.txt')), true, 'the sound file counts from the start');
 });
 
 test('extra files need the secret path', async () => {

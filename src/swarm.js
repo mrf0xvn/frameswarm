@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { findChrome } from './chrome.js';
 import { startServer } from './server.js';
 import { CrashError, Worker } from './worker.js';
@@ -30,6 +30,8 @@ export class Swarm {
   #said = new Map();
   /** @type {(chrome: import('./chrome.js').Chrome) => void} */
   #meet = () => {};
+  /** @type {(reason: Error) => void} */
+  #forget = () => {};
 
   /**
    * @param {SwarmOptions & { chrome: string }} options
@@ -44,7 +46,11 @@ export class Swarm {
     /** What the calendar says to every page. */
     this.epoch = Date.now();
     /** What the browsers run on, known once the first one is up. @type {Promise<string>} */
-    this.identity = new Promise((resolve) => (this.#meet = (chrome) => void chrome.identity().then(resolve, () => {})));
+    this.identity = new Promise((resolve, reject) => {
+      this.#meet = (chrome) => void chrome.identity().then(resolve, () => {}); // if it has died already, there will be another one
+      this.#forget = reject;
+    });
+    this.identity.catch(() => {});
   }
 
   /** @param {SwarmOptions} options */
@@ -79,6 +85,7 @@ export class Swarm {
       const { url, chrome } = this;
       const worker = new Worker(id, {
         url,
+        forget: !url.startsWith(this.server.origin), // our own server has a new address every time
         socketUrl: this.server.socketUrl,
         viewport,
         timeout,
@@ -139,9 +146,30 @@ export class Swarm {
 
   async close() {
     this.#closed = true;
+    this.#forget(new Error('The render has ended'));
     await Promise.all([...this.#workers.values()].map((worker) => this.retire(worker)));
     this.server.close();
   }
+}
+
+/** @param {string} page */
+export const isUrl = (page) => /^https?:\/\//i.test(page);
+
+/**
+ * Finds the file in "scene.html?theme=dark". The names of files and folders may contain # and ? themselves, so the longest
+ * part that exists counts.
+ * @param {string} page a file, or a folder with an index.html
+ * @returns {Promise<{ file: string, query: string }>}
+ */
+export async function findPage(page) {
+  const ends = Array.from(page.matchAll(/[?#]|$/g), ({ index }) => index);
+  for (const end of ends.reverse()) {
+    const name = resolve(page.slice(0, end));
+    for (const file of [name, join(name, 'index.html')]) {
+      if ((await stat(file).catch(() => null))?.isFile()) return { file, query: page.slice(end) };
+    }
+  }
+  throw new Error(`No such page: ${resolve(page.slice(0, ends.at(-1)))}`);
 }
 
 /**
@@ -150,12 +178,8 @@ export class Swarm {
  * @returns {Promise<{ root: string | null, path: string }>} the folder to serve and the URL path in it, or the page's own URL
  */
 async function locate(page, root) {
-  if (/^https?:\/\//.test(page)) return { root: null, path: page };
-  const [, name, query] = /** @type {RegExpExecArray} */ (/^([^?#]*)(.*)$/s.exec(page));
-  let file = resolve(name);
-  const info = await stat(file).catch(() => null);
-  if (!info) throw new Error(`No such page: ${file}`);
-  if (info.isDirectory()) file = resolve(file, 'index.html');
+  if (isUrl(page)) return { root: null, path: page };
+  const { file, query } = await findPage(page);
   const folder = root ? resolve(root) : isInside(process.cwd(), file) ? process.cwd() : dirname(file);
   if (!isInside(folder, file)) throw new Error(`${basename(file)} is outside of the root folder ${folder}`);
   return { root: folder, path: '/' + relative(folder, file).split(sep).map(encodeURIComponent).join('/') + query };

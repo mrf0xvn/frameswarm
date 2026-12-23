@@ -10,6 +10,26 @@
   if (query.has('probe')) document.createElement('canvas').getContext('webgl').getExtension('WEBGL_lose_context').loseContext(); // as PixiJS does
   const via = query.get('via') ?? 'dom';
   if (query.has('broken')) throw new Error('no such colour');
+  if (query.has('reloads') && !sessionStorage.reloaded) {
+    // As a development server does when it has found something new to compile.
+    sessionStorage.reloaded = true;
+    location.reload();
+  }
+  if (query.has('asks') && !confirm('May I?')) throw new Error('not allowed');
+  /** Asks the test, because only the test knows whether another browser has been told the same. */
+  const isTold = (url) => {
+    const request = new XMLHttpRequest();
+    request.open('GET', url, false);
+    request.send();
+    return request.responseText === 'yes';
+  };
+  if (query.has('refuse') && isTold(query.get('refuse'))) {
+    // The encoder claims to support this video and then fails, as if the graphics card had too many of them already.
+    const { configure } = VideoEncoder.prototype;
+    VideoEncoder.prototype.configure = function (config) {
+      return configure.call(this, { ...config, width: 321, height: 241 });
+    };
+  }
   let canvas = document.querySelector('canvas');
   if (via === 'returned' || via === 'offscreen') canvas.remove();
   if (via === 'returned') canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 240 });
@@ -42,18 +62,6 @@
         fill((bit % 8) * 40, 40 + Math.floor(bit / 8) * 80, 40, 80, on, on, on);
       }
     };
-    if (query.has('crash')) {
-      // Asks the test whether to crash, because only the test knows whether another browser has done so already.
-      const steady = draw;
-      draw = (seconds, frame) => {
-        steady(seconds, frame);
-        if (frame !== 90) return;
-        const request = new XMLHttpRequest();
-        request.open('GET', query.get('crash'), false);
-        request.send();
-        if (request.responseText === 'yes') canvas.dispatchEvent(new WebGLContextEvent('webglcontextlost')); // as when the driver gives up
-      };
-    }
   }
   if (via === 'half') {
     // Half see-through white on nothing. A video shows it on black.
@@ -75,6 +83,18 @@
         requestAnimationFrame(play);
       });
       window.ready = new Promise((resolve) => setTimeout(resolve, 300)).then(() => (stars = scatter()));
+    }
+    if (query.has('batches')) {
+      // The scene is built over several animation frames, so that the page stays responsive.
+      stars = [];
+      window.ready = new Promise((resolve) => {
+        requestAnimationFrame(function build() {
+          for (let i = 0; i < 20; i++) stars.push([Math.random() * 320, Math.random() * 240]);
+          if (stars.length < 200) return requestAnimationFrame(build);
+          const different = new Set(stars.map(String)).size;
+          resolve(different === 200 || Promise.reject(new Error(`only ${different} different stars`)));
+        });
+      });
     }
     draw = () => {
       stars ??= scatter();
@@ -120,6 +140,16 @@
     };
   }
 
+  if (query.has('crash')) {
+    const steady = draw;
+    const other = document.createElement('canvas');
+    other.getContext('webgl');
+    draw = (seconds, frame) => {
+      steady(seconds, frame);
+      if (frame === 50 && isTold(query.get('crash'))) other.dispatchEvent(new WebGLContextEvent('webglcontextlost')); // as when the driver gives up
+    };
+  }
+
   if (query.has('odd')) canvas.width = 321;
   if (query.has('talks')) {
     console.warn('loading');
@@ -146,6 +176,12 @@
         this.draw(...moment);
       },
     };
+    window.films = [null, window.film];
+    window.makeFilm = () => {
+      if (window.made) throw new Error('made twice');
+      window.made = true;
+      return draw;
+    };
   }
   else if (via === 'deferred') {
     // seek() only sets the time. The page draws in a loop of its own, and seek() waits for that.
@@ -171,8 +207,15 @@
       requestAnimationFrame(animate);
     });
   } else if (via === 'steps') {
-    // Every frame builds on the one before.
+    // Every frame builds on the one before. In the dark, a square wanders about that can hardly be seen.
     let step = 0;
+    if (query.has('dark'))
+      draw = (_, step) => {
+        context.fillStyle = '#101014';
+        context.fillRect(0, 0, 320, 240);
+        context.fillStyle = '#1e1e22';
+        context.fillRect((step * 7) % 220, 70, 100, 100);
+      };
     requestAnimationFrame(function animate() {
       requestAnimationFrame(animate);
       draw(0, step++);

@@ -86,9 +86,32 @@ export function mergeFeatures(switches) {
 
 /** Exit code of Chrome. */
 const PROFILE_IN_USE = 21;
+/** Even a slow machine starts a browser in less. A program that is no browser would never answer. */
+const START_TIMEOUT_MS = 60_000;
 
 /** Chrome refuses to run on this machine the way it was started. Trying again would not help. */
 export class SetupError extends Error {}
+
+/**
+ * @param {string} executable
+ * @param {string[]} args
+ * @param {AbortSignal} [signal]
+ */
+function start(executable, args, signal) {
+  try {
+    return spawn(executable, args, { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true, killSignal: 'SIGKILL', signal });
+  } catch (error) {
+    throw explain(executable, error); // some reasons are known at once, the others arrive as an event
+  }
+}
+
+/**
+ * @param {string} executable
+ * @param {any} error
+ */
+function explain(executable, { code, message }) {
+  return new SetupError(code === 'ENOENT' ? `No browser called ${executable} in the PATH` : `Could not start ${executable}: ${message}`);
+}
 
 export class Chrome {
   /**
@@ -103,15 +126,13 @@ export class Chrome {
   }
 
   /**
-   * @param {{ executable?: string, profile: string, angle?: string, args?: string[] }} options
+   * @param {{ executable?: string, profile: string, angle?: string, args?: string[], signal?: AbortSignal }} options
+   *   `signal` ends the browser, also while it is starting
    */
-  static async launch({ executable = findChrome(), profile, angle = ANGLE, args = [] }) {
+  static async launch({ executable = findChrome(), profile, angle = ANGLE, args = [], signal }) {
     const software = angle.startsWith('swiftshader') ? ['--enable-unsafe-swiftshader'] : []; // Chrome wants to hear it twice
     const switches = mergeFeatures([...FLAGS, `--use-angle=${angle}`, ...software, `--user-data-dir=${profile}`, ...args]);
-    const child = spawn(executable, [...switches, 'about:blank'], {
-      stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
+    const child = start(executable, [...switches, 'about:blank'], signal);
     let stderr = '';
     child.stderr?.on('data', (chunk) => {
       stderr = (stderr + chunk).slice(-4000);
@@ -120,27 +141,32 @@ export class Chrome {
     const cdp = new Cdp(/** @type {any} */ (out), /** @type {any} */ (input));
     const chrome = new Chrome(child, cdp);
     const gone = new Promise((resolve) => {
-      child.once('error', (error) => {
-        const missing = /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT';
-        resolve(missing ? new SetupError(`No browser called ${executable} in the PATH`) : error);
-      });
+      child.on('error', (error) => resolve(explain(executable, error)));
       child.once('exit', (code) => {
         const reason = code === PROFILE_IN_USE ? 'The browser profile is still in use' : `Chrome exited with code ${code} while starting`;
         resolve(new Error([reason, stderr.trim()].filter(Boolean).join('\n')));
       });
     });
     const failed = gone.then((error) => Promise.reject(error));
+    /** @type {NodeJS.Timeout | undefined} */
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new SetupError(`${executable} does not answer. Is it Chrome, Edge or Chromium?`)), START_TIMEOUT_MS);
+    });
     try {
-      await Promise.race([cdp.send('Browser.getVersion'), failed]);
+      await Promise.race([cdp.send('Browser.getVersion'), failed, late]);
     } catch (error) {
       // The pipe breaks a moment before the process ends, and only then is it known why.
-      const reason = await Promise.race([gone, new Promise((resolve) => setTimeout(resolve, 1000, error))]);
+      const reason = error instanceof SetupError ? error : await Promise.race([gone, new Promise((resolve) => setTimeout(resolve, 1000, error))]);
+      child.kill('SIGKILL');
       if (/no-sandbox|no usable sandbox/i.test(stderr)) {
         throw new SetupError(
           'Chrome cannot start its sandbox. It never can as root, and often not in a container. If you trust the page, add --chrome-arg=--no-sandbox.',
         );
       }
       throw reason;
+    } finally {
+      clearTimeout(timer);
     }
     return chrome;
   }
@@ -165,7 +191,8 @@ export class Chrome {
 
   /** Everything that decides how this browser encodes video: its version, the graphics card and the driver. */
   async identity() {
-    const [{ product }, { gpu }] = await Promise.all([this.cdp.send('Browser.getVersion'), this.cdp.send('SystemInfo.getInfo')]);
+    const { product } = await this.cdp.send('Browser.getVersion');
+    const { gpu } = await this.cdp.send('SystemInfo.getInfo').catch(() => ({ gpu: { devices: [] } }));
     const cards = gpu.devices.map((/** @type {any} */ card) => `${card.deviceString || card.deviceId} ${card.driverVersion}`.trim());
     return [product, ...new Set(cards)].join(', ');
   }

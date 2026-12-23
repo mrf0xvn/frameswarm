@@ -12,7 +12,7 @@ export interface PageOptions {
   canvas?: string;
   /** Folder to serve. The current folder if the page is inside it, else the folder of the page. */
   root?: string;
-  /** Seconds to wait for a page that does not answer, 120 by default. */
+  /** Seconds to wait for a server or a page that does not answer, 120 by default. */
   timeout?: number;
   /** Browser executable. */
   chrome?: string;
@@ -40,7 +40,7 @@ export interface RenderOptions extends PageOptions {
   gop?: number;
   /** Browsers to run side by side. By default as many as the length of the video is worth, up to six. */
   workers?: number;
-  /** Sound file to add. It belongs to the whole video: with `from`, it starts there too. */
+  /** Sound file to add, in any format that Chrome or ffmpeg can read. It belongs to the whole video: with `from`, it starts there too. */
   audio?: string;
   /** Bits per second, 192000 by default. */
   audioBitrate?: number;
@@ -68,6 +68,7 @@ export interface RenderResult {
   duration: number;
   bytes: number;
   encoder: string;
+  /** Browsers that took part. Fewer than asked for if the graphics card does not encode that many videos at a time. */
   workers: number;
   /** Seconds from the call to the finished file. */
   elapsed: number;
@@ -81,7 +82,7 @@ export interface Verified {
   frame: number;
   /** Peak signal-to-noise ratio of the brightness, in dB. Higher is better. */
   psnr: number;
-  /** The same for the worst square of 32 x 32 pixels, and where it is. */
+  /** The same for the square of 32 x 32 pixels that stands out most, and where it is. */
   worst: { psnr: number; x: number; y: number };
   /** How far the average brightness or colour is off, of 255. */
   shift: number;
@@ -101,7 +102,7 @@ export interface StillsOptions extends PageOptions {
   format?: 'png' | 'jpg' | 'webp';
   /** Frame rate that decides which frame number `seek` gets, 30 by default. */
   fps?: number | string;
-  /** Browsers to run side by side. */
+  /** Browsers to run side by side. By default one for every four pictures. */
   workers?: number;
 }
 

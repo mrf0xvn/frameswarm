@@ -96,6 +96,16 @@ const encoders = hasFfmpeg ? ['auto', 'libx264'] : ['auto'];
 
 const upTo = (count, first = 0) => Array.from({ length: count }, (_, i) => first + i);
 
+/** A server that says yes to the first who asks and no to everybody else. */
+async function once(use) {
+  let asked = 0;
+  const server = createServer((_, response) => response.setHeader('Access-Control-Allow-Origin', '*').end(asked++ ? 'no' : 'yes'));
+  await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
+  await use(`http://127.0.0.1:${server.address().port}`);
+  server.close();
+  return asked;
+}
+
 describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () => {
   let folder;
   let out;
@@ -126,19 +136,52 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
 
   test('frames lost with a dying browser are rendered again', async () => {
     const log = [];
-    let asked = 0;
-    const server = createServer((_, response) => response.setHeader('Access-Control-Allow-Origin', '*').end(asked++ ? 'no' : 'yes'));
-    await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
-    const options = { page: page(`via=webgl&duration=8&crash=http://127.0.0.1:${server.address().port}`), out, size, angle, workers: 2, gop: 20 };
-    const result = await render({ ...options, onlog: (level, text) => log.push(`${level}: ${text}`) });
-    server.close();
+    const asked = await once(async (url) => {
+      const options = { page: page(`via=webgl&duration=8&crash=${url}`), out, size, angle, workers: 2, gop: 20 };
+      const result = await render({ ...options, onlog: (level, text) => log.push(`${level}: ${text}`) });
+      assert.equal(result.frames, 240);
+    });
     assert.equal(asked, 2, 'the frame was drawn again');
-    assert.equal(result.frames, 240);
     check(0, 240);
     assert.ok(
       log.some((line) => /^warning: WebGL context lost/.test(line)),
       log.join('\n'),
     );
+  });
+
+  test('a page where every frame builds on the one before survives that, too', async () => {
+    for (const encoder of encoders) {
+      const asked = await once(async (url) => {
+        await render({ page: page(`via=steps&duration=3&crash=${url}`), out, size, angle, workers: 1, gop: 20, loop: true, encoder, ...quiet });
+      });
+      assert.equal(asked, 2, encoder);
+      check(1, 90);
+    }
+  });
+
+  test('a browser whose encoder does not start leaves the work to the others', async () => {
+    const log = [];
+    let result;
+    // The window is larger than the canvas, so that the encoder is opened again when the page has loaded.
+    const options = { out, size: { width: 640, height: 480 }, angle, workers: 3, gop: 20, onlog: (level, text) => log.push(`${level}: ${text}`) };
+    await once(async (url) => void (result = await render({ page: page(`duration=4&refuse=${url}`), ...options })));
+    check(0, 120);
+    if (!/in the browser/.test(result.encoder)) return; // nothing to see on a machine where ffmpeg does it
+    assert.equal(result.workers, 2);
+    assert.deepEqual(log, ['warning: Only 2 of 3 browsers could encode. The graphics card may not take more videos at a time.']);
+  });
+
+  test('a window with an odd size', async () => {
+    await render({ page: page('duration=1'), out, size: { width: 321, height: 241 }, angle, workers: 1, ...quiet });
+    check(0, 30);
+  });
+
+  test('a page may load itself again, and open a dialog', async () => {
+    const log = [];
+    const options = { out, size, angle, workers: 3, gop: 20, onlog: (level, text) => log.push(`${level}: ${text}`) };
+    await render({ page: page('duration=2&reloads&asks'), ...options });
+    check(0, 60);
+    assert.deepEqual([...new Set(log)], ['warning: The page has opened a dialog: May I?']);
   });
 
   for (const via of ['returned', 'offscreen', 'webgl', 'async&slow', 'deferred']) {
@@ -173,18 +216,17 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
   });
 
   test('a page where every frame builds on the one before', async () => {
-    const options = { page: page('via=steps&duration=3'), out, size, angle, loop: true, ...quiet };
-    await render({ ...options, workers: 1 });
-    if (hasFfmpeg) {
-      const shown = numbers(out);
-      assert.deepEqual(shown, upTo(90, shown[0]), 'one step for every frame');
-    }
+    const options = { out, size, angle, loop: true, ...quiet };
+    await render({ page: page('via=steps&duration=3'), ...options, workers: 1 });
+    check(1, 90); // the first turn of the loop is the one that is thrown away
     for (const encoder of encoders) {
-      const { verified } = await render({ ...options, workers: 3, gop: 10, verify: 5, encoder });
-      assert.ok(
-        verified.some(({ same }) => !same),
-        `several browsers cannot do this, and it is noticed (${encoder})`,
-      );
+      for (const query of ['via=steps&duration=3', 'via=steps&dark&duration=3']) {
+        const { verified } = await render({ page: page(query), ...options, workers: 3, gop: 10, verify: 5, encoder });
+        assert.ok(
+          verified.some(({ same }) => !same),
+          `several browsers cannot do this, and it is noticed (${query}, ${encoder})`,
+        );
+      }
     }
   });
 
@@ -199,10 +241,12 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     }
   });
 
-  test('a seek function with another name', async () => {
-    await render({ page: page('via=expression&duration=1'), out, size, angle, workers: 1, seek: 'window.film.show', canvas: 'canvas', ...quiet });
-    check(0, 30);
-  });
+  for (const seek of ['window.film.show', 'films[1].show', 'makeFilm()']) {
+    test(`a seek function with another name (${seek})`, async () => {
+      await render({ page: page('via=expression&duration=1'), out, size, angle, workers: 1, seek, canvas: 'canvas', ...quiet });
+      check(0, 30);
+    });
+  }
 
   test('strong compression is not taken for a wrong picture', async () => {
     for (const encoder of encoders) {
@@ -277,7 +321,7 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
   });
 
   test('sound is in step with the picture to the sample, and does not change its length', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
-    const audio = join(folder, 'clicks.wav');
+    const wav = join(folder, 'clicks.wav');
     const positions = [100, 60000, 100001, 190000];
     const cases = [
       { seconds: 4 },
@@ -290,17 +334,20 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
       { seconds: 4, encoder: 'libx264', from: 1 },
       { seconds: 4, encoder: 'libx264', channels: 6 },
       { seconds: 1, from: 2 }, // it ends before the video starts
+      { seconds: 4, format: 'aiff' }, // only ffmpeg can read this
     ];
-    for (const { seconds, from = 0, channels, encoder = 'auto' } of cases) {
-      const name = JSON.stringify({ seconds, from, channels, encoder });
+    for (const { seconds, from = 0, channels, encoder = 'auto', format } of cases) {
+      const name = JSON.stringify({ seconds, from, channels, encoder, format });
+      let audio = wav;
       await writeFile(
-        audio,
+        wav,
         clicks(
           seconds,
           positions.filter((position) => position < seconds * RATE),
           channels,
         ),
       );
+      if (format) spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', wav, (audio = join(folder, `clicks.${format}`))]);
       await render({ page: page('duration=4'), out, size, angle, workers: 2, gop: 20, audio, from, encoder, ...quiet });
       const { peaks, length, channels: heardChannels } = heard(out);
       assert.equal(heardChannels, channels > 2 ? 2 : 1, name);
@@ -318,7 +365,7 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
         'evenly spaced frames',
       );
     }
-    await rm(audio);
+    for (const file of await readdir(folder)) if (/^clicks/.test(file)) await rm(join(folder, file));
   });
 
   test('errors say what is wrong, and leave no file', async () => {
@@ -326,15 +373,42 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     const attempt = (options) => render({ out, size, angle, workers: 2, ...quiet, ...options });
     await assert.rejects(attempt({ page: page('throws') }), /Frame 40: Error: out of paint/);
     await assert.rejects(attempt({ page: page('via=nothing'), timeout: 1 }), /no seek function/);
-    await assert.rejects(attempt({ page: page('broken') }), /one of its scripts has failed: no seek function[^]*no such colour/);
+    await assert.rejects(attempt({ page: page('broken'), timeout: 1 }), /no seek function[^]*no such colour/);
     await assert.rejects(attempt({ page: 'no-such-page.html' }), /No such page/);
     await assert.rejects(attempt({ page: page(), audio: 'no-such-file.wav' }), /No such sound file/);
+    const text = fileURLToPath(import.meta.url);
+    await assert.rejects(attempt({ page: page(), audio: text }), /ffmpeg/);
     await assert.rejects(attempt({ page: page(), chrome: join(folder, 'no-such-browser') }), /^Error: No browser at/);
+    await assert.rejects(attempt({ page: page(), chrome: 'no-such-browser' }), /^Error: No browser called no-such-browser in the PATH/);
+    await assert.rejects(attempt({ page: page(), chrome: text }), /^Error: Could not start /);
     await assert.rejects(attempt({ page: page(), codec: 'hevc', encoder: 'libx264' }), /libx264 does not make hevc/);
     await assert.rejects(attempt({ page: page(), encoder: 'x264' }), /Unknown encoder x264/);
     await assert.rejects(attempt({ page: page('duration=2'), from: 5 }), /The video is only 2 s long, so it cannot start at 5 s/);
     await assert.rejects(attempt({ page: page('odd') }), /321x240\. Video needs an even width/);
     assert.ok(!existsSync(out));
+  });
+
+  test('a server that never answers is given up on', async () => {
+    const server = createServer(() => {});
+    await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    await assert.rejects(render({ page: url, out, size, angle, workers: 1, timeout: 1, ...quiet }), new RegExp(`No sign of life from ${url}`));
+    server.closeAllConnections();
+    server.close();
+  });
+
+  test('a page with an error does not make anyone doubt the encoder', async () => {
+    const usual = process.env.FRAMESWARM_CACHE;
+    process.env.FRAMESWARM_CACHE = join(folder, 'cache');
+    try {
+      await assert.rejects(render({ page: page('via=nothing'), out, size, angle, workers: 1, timeout: 0.1, ...quiet }), /no seek function/);
+      const known = await readFile(join(folder, 'cache', 'encoders.json'), 'utf8').catch(() => '{}');
+      assert.ok(!Object.values(JSON.parse(known).results ?? {}).includes(null), known);
+    } finally {
+      if (usual === undefined) delete process.env.FRAMESWARM_CACHE;
+      else process.env.FRAMESWARM_CACHE = usual;
+      await rm(join(folder, 'cache'), { recursive: true, maxRetries: 10, retryDelay: 200 });
+    }
   });
 
   test('stills', async () => {
@@ -343,7 +417,7 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     for (const file of files) assert.equal((await readFile(file)).toString('latin1', 1, 4), 'PNG');
   });
 
-  for (const query of ['via=random', 'via=random&late', 'via=random&watched']) {
+  for (const query of ['via=random', 'via=random&late', 'via=random&watched', 'via=random&batches']) {
     test(`random numbers are the same in every browser, and whichever frame came before (${query})`, async () => {
       const { frames, different } = await compare({ page: page(`${query}&duration=4`), size, angle, frames: 20, ...quiet });
       assert.deepEqual({ frames, different }, { frames: 20, different: [] });
