@@ -101,8 +101,9 @@
 
   // Faces and captions are often painted on a small 2D canvas and put into a scene as a texture. Chrome keeps the canvas
   // on the graphics card. Copying it into a texture is quick there, but not if the texture is in sRGB, as pictures are in
-  // three.js: then Chrome reads the canvas back, converts it and uploads it again, 10 ms for 512 x 512 pixels. From
-  // ordinary memory it takes 2 ms. Chrome moves a canvas there for good when it has been read a few times.
+  // three.js: then Chrome reads the canvas back, converts it and uploads it again. From ordinary memory that is much
+  // quicker: a frame with a dozen faces and a caption takes 10 ms instead of 58. Chrome moves a canvas there for good when
+  // it has been read a few times.
   const SRGB8 = 0x8c41;
   const SRGB8_ALPHA8 = 0x8c43;
   const READS = 3;

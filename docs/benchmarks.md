@@ -42,7 +42,7 @@ seek2mp4 can also keep running in the background (`--daemon`), which saves the s
 
 **Pages that draw slowly** gain from every browser until the graphics card or the processor is busy. On this machine that is the case with six.
 
-**2D canvases as textures** are where the tools differ most. A caption or a face is often painted on a 2D canvas and then uploaded as an sRGB texture. For 512x512 pixels that takes Chrome 10 ms, because it reads the canvas back from the graphics card, converts it and uploads it again. frameswarm moves such canvases to ordinary memory, and the upload then takes 2 ms. In the scene with captions this brings the time per frame from 75 ms down to 9 ms.
+**2D canvases as textures** are where the tools differ most. A caption or a face is often painted on a 2D canvas and then uploaded as an sRGB texture, as three.js does with every picture. Chrome then reads the canvas back from the graphics card, converts it and uploads it again. frameswarm moves such canvases to ordinary memory first, where the conversion is quick. With one browser, that brings a frame of the scene with captions from 58 ms down to 10 ms.
 
 ## A finished film
 
@@ -64,15 +64,7 @@ Every tenth frame of the heavy scene, compared with a lossless picture of the sa
 
 VMAF estimates how close a video looks to the original, from 0 to 100. PSNR measures the difference in brightness, in dB. Higher is better for both.
 
-The same for the film, with 404 frames. 99% of the frames are at or above the 1st percentile.
-
-| Tool | Mbit/s | VMAF | VMAF, 1st percentile | PSNR |
-| --- | ---: | ---: | ---: | ---: |
-| frameswarm | 9.7 | 99.91 | 98.21 | 42.8 dB |
-| seek2mp4 | 10.7 | 99.88 | 98.06 | 42.6 dB |
-| Screenshot loop | 10.7 | 99.37 | 95.93 | 41.5 dB |
-
-At the same quantizer, frameswarm and seek2mp4 are practically equal. The screenshot loop is not at the same setting: it compresses every frame as a JPEG first, and CRF 20 of x264 is not the same as quantizer 20. In the heavy scene its file is smaller, but the PSNR is also 6 dB lower.
+At the same quantizer, frameswarm and seek2mp4 are practically equal. The screenshot loop is not at the same setting: it compresses every frame as a JPEG first, and CRF 20 of x264 is not the same as quantizer 20. Its file is smaller, but the PSNR is also 6 dB lower.
 
 Files from frameswarm have BT.709 colours in limited range and are marked as such, so players and YouTube show the colours of the page.
 
