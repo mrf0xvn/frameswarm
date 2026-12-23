@@ -109,8 +109,9 @@ export function canRead(audio, signal) {
  *   `from` is where in the sound the video starts
  */
 export function addAudio({ video, audio, out, from, seconds, bitrate, signal }) {
+  // twoloop was the default up to ffmpeg 9.0. The new one of 9.1 never comes to an end if there are clicks in complete silence.
   return run([
-    '-i', video, '-ss', from.toFixed(6), '-i', audio, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', `${bitrate}`,
+    '-i', video, '-ss', from.toFixed(6), '-i', audio, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-aac_coder', 'twoloop', '-b:a', `${bitrate}`,
     '-af', 'aformat=channel_layouts=mono|stereo,apad', '-t', seconds.toFixed(6), '-movflags', '+faststart', '-f', 'mp4', out,
   ], signal); // prettier-ignore
 }

@@ -14,6 +14,7 @@
     // As a development server does when it has found something new to compile.
     sessionStorage.reloaded = true;
     location.reload();
+    window.ready = new Promise(() => {}); // the rest of this script still runs, but nothing should come of it
   }
   if (query.has('asks') && !confirm('May I?')) throw new Error('not allowed');
   /** Asks the test, because only the test knows whether another browser has been told the same. */
