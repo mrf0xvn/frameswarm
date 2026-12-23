@@ -23,13 +23,10 @@
   <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
+https://github.com/user-attachments/assets/b972c09b-81f6-4c72-81db-84ddbdd7a4f1
+
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/run-dark.webp">
-    <img src="docs/assets/run-light.webp" alt="A grid of squares that fills up in six places at once, each in its own colour. After 13.3 seconds, all 4,042 frames are there." width="830">
-  </picture>
-  <br>
-  <sub>A real render at its real speed: a film of 2 minutes and 15 seconds in 1080x1920. The screenshot script I used before took more than four minutes. Each square is two frames, each colour is one browser.</sub>
+  <sub>This film is a <a href="examples/film">web page</a>. frameswarm rendered its 40 seconds, with sound, in 6.8 seconds on an RTX 3070. A <a href="bench/screenshot-loop.js">script that takes one screenshot per frame</a> needs 131 seconds.<br>GitHub plays videos of up to 10 MB, so this copy is compressed more than the original. It starts without sound.</sub>
 </p>
 
 frameswarm is for people who make videos with code: three.js scenes, shaders, 2D canvas animations. You write a page that draws on a canvas, and frameswarm turns it into an MP4. It opens the page in several headless Chrome browsers at once. Each one draws a different part of the video and encodes it on the graphics card.
@@ -55,7 +52,30 @@ Seconds to render one minute of 1920x1080 video at 30 frames per second, includi
 
 [seek2mp4](https://github.com/TongDucThanhNam/seek2mp4) is the fastest other tool I found for pages like these. It is faster when everything is drawn with WebGL, because its native module uses NVIDIA's encoder directly. frameswarm is faster when a scene also uses 2D canvases, for example for faces, captions or gauges, because it avoids a slow step in Chrome. The screenshot loop is the usual home-made script: one browser, one screenshot per frame, piped into ffmpeg.
 
-Median of three runs with the default settings of each tool, on an RTX 3070 and a 22-core Xeon with Windows 10 and Chrome 159. With fewer processor cores, frameswarm starts fewer browsers. [Benchmarks](docs/benchmarks.md) describes the pages, other settings, a finished film and the picture quality.
+Median of three runs with the default settings of each tool, on an RTX 3070 and a 22-core Xeon with Windows 10 and Chrome 159. With fewer processor cores, frameswarm starts fewer browsers. [Benchmarks](docs/benchmarks.md) describes the pages, other settings and the picture quality.
+
+### A finished film
+
+An animated short made with three.js: 2 minutes and 15 seconds in 1080x1920, with sound. frameswarm rendered its 4,042 frames in 13.3 seconds. The screenshot script I used for it before took more than four minutes.
+
+<table>
+  <tr>
+    <td width="50%">
+
+https://github.com/user-attachments/assets/ec16cd20-f4e0-4c16-b9d0-c2346f946032
+
+</td>
+    <td width="50%">
+
+https://github.com/user-attachments/assets/37a05c2a-4675-4c33-b22f-a54d489e18a9
+
+</td>
+  </tr>
+  <tr>
+    <td align="center">The whole film, compressed again to fit into 10 MB</td>
+    <td align="center">Twelve seconds of it, exactly as frameswarm wrote them</td>
+  </tr>
+</table>
 
 ## Quick start
 
@@ -158,7 +178,7 @@ const { frames, elapsed } = await render({ page: 'scene.html', out: 'video.mp4',
 
 ## Where it runs
 
-This is version 0.1. I have rendered one finished film with it, but it has been tested on few machines, and options may still change.
+This is version 0.1. I have made the two films on this page with it, but it has been tested on few machines, and options may still change.
 
 | System | Encoder | Tested with |
 | --- | --- | --- |
@@ -178,7 +198,7 @@ If your system is marked "not yet" or is not in the table, please try it: instal
   </picture>
 </p>
 
-One page cannot keep a graphics card fully busy, because its JavaScript and its draw calls share one thread. So frameswarm starts several browsers, and each draws one long part of the video. The canvas goes straight into Chrome's hardware encoder. In the film above, about 40 KB per frame leave the browser, instead of 8 MB of pixels. The parts are then joined without encoding them again.
+One page cannot keep a graphics card fully busy, because its JavaScript and its draw calls share one thread. So frameswarm starts several browsers, and each draws one long part of the video. The canvas goes straight into Chrome's hardware encoder. In the finished film above, about 40 KB per frame leave the browser, instead of 8 MB of pixels. The parts are then joined without encoding them again.
 
 [How it works](docs/how-it-works.md) has the rest: the clock, the sound, the colour test on Windows, and what happens without a hardware encoder.
 

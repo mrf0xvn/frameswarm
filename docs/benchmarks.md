@@ -4,7 +4,7 @@
 
 - [Speed](#speed)
 - [What limits the speed](#what-limits-the-speed)
-- [A finished film](#a-finished-film)
+- [Two films](#two-films)
 - [Picture quality](#picture-quality)
 - [Repeat the measurements](#repeat-the-measurements)
 
@@ -42,15 +42,32 @@ seek2mp4 can also keep running in the background (`--daemon`), which saves the s
 
 **Pages that draw slowly** gain from every browser until the graphics card or the processor is busy. On this machine that is the case with six.
 
-**2D canvases as textures** are where the tools differ most. A caption or a face is often painted on a 2D canvas and then uploaded as an sRGB texture, as three.js does with every picture. Chrome then reads the canvas back from the graphics card, converts it and uploads it again. frameswarm moves such canvases to ordinary memory first, where the conversion is quick. With one browser, that brings a frame of the scene with captions from 58 ms down to 10 ms.
+**2D canvases as textures** are where the tools differ most. A caption or a face is often painted on a 2D canvas and then uploaded as an sRGB texture, as three.js does if you set `colorSpace` to `SRGBColorSpace`. Chrome then reads the canvas back from the graphics card, converts it and uploads it again. frameswarm avoids that in two ways:
 
-## A finished film
+- It copies a large canvas into an ordinary texture, and draws from there into the one in sRGB. The pixels never leave the graphics card. For a canvas of 1920x1080, that takes 2 ms instead of 73.
+- It moves small canvases to ordinary memory, where the conversion is quick. Twelve canvases of 256x256 take 5 ms instead of 32.
 
-An animated short made with three.js: 2 minutes and 15 seconds, 4,042 frames of 1080x1920 at 30 frames per second, with sound. It is not public, so you cannot repeat this one.
+With one browser, a frame of the scene with captions takes 10 ms instead of 58.
 
-frameswarm rendered it in 13.3 seconds with six browsers, which is 304 frames per second. In other runs it took 12 to 14 seconds. The script that I used for this film before took more than four minutes: `canvas.toDataURL()` as JPEG for every frame, piped into x264.
+## Two films
 
-The animation at the top of the README is a recording of this render. [docs/run](run) contains the time of every second frame and the page that draws them.
+The two films in the [README](../README.md) are pages like any other. Both have sound, and both were rendered with the default settings, with six browsers:
+
+| Film | Frames | frameswarm | Screenshots, one by one |
+| --- | --- | ---: | ---: |
+| [About frameswarm](../examples/film), 40 seconds | 1,200 of 1920x1080 | 6.8 s | 131 s |
+| An animated short, 2 minutes and 15 seconds | 4,042 of 1080x1920 | 13.3 s | more than 4 minutes |
+
+The first one is in this repository, so you can repeat it. frameswarm took between 6.6 and 6.9 seconds in five runs. The loop is [bench/screenshot-loop.js](../bench/screenshot-loop.js) again, without sound, and took 19 times as long.
+
+Of the second one, only the video is public. In other runs it took 12 to 14 seconds. For this film I had a script of my own before: `canvas.toDataURL()` as JPEG for every frame, piped into x264. This is how the render with frameswarm went, at its real speed. Each square is two frames, each colour is one browser.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/run-dark.webp">
+  <img src="assets/run-light.webp" alt="A grid of squares that fills up in six places at once, each in its own colour. After 13.3 seconds, all 4,042 frames are there." width="830">
+</picture>
+
+[docs/run](run) contains the time of every second frame and the page that draws them.
 
 ## Picture quality
 
@@ -79,6 +96,8 @@ node bin/frameswarm.js examples/three.html --duration 60 -o light.mp4
 node bin/frameswarm.js bench/heavy.html -o heavy.mp4
 node bin/frameswarm.js bench/layered.html -o captions.mp4
 node bench/screenshot-loop.js bench/heavy.html 60 heavy-loop.mp4
+node bin/frameswarm.js examples/film/index.html -o film.mp4   # without sound
+node examples/film/update.js film.mp4                          # with sound, renews the numbers in the film
 
 # Quality, needs ffmpeg with libvmaf
 node bench/quality.js bench/heavy.html 60 heavy.mp4

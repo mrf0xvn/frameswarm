@@ -7,7 +7,7 @@
 </style>
 <canvas width="1660" height="512"></canvas>
 <script type="module">
-  // The animation at the top of the README. It replays run.json: which of the six browsers delivered which frame, and when.
+  // The animation in docs/benchmarks.md. It replays run.json: which of the six browsers delivered which frame, and when.
   //   frameswarm stills docs/run/index.html --size 1660x512 --every 0.066667 --duration 15.4 -o pictures
   const context = document.querySelector('canvas').getContext('2d');
   const { frames, seconds: total, megabytes, at, by } = await (await fetch('run.json')).json();

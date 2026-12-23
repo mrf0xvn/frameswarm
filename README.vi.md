@@ -23,13 +23,10 @@
   <a href="README.md">English</a>
 </p>
 
+https://github.com/user-attachments/assets/b972c09b-81f6-4c72-81db-84ddbdd7a4f1
+
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/run-dark.webp">
-    <img src="docs/assets/run-light.webp" alt="Một lưới ô vuông được lấp dần ở sáu chỗ cùng lúc, mỗi chỗ một màu. Sau 13,3 giây là đủ 4.042 frame." width="830">
-  </picture>
-  <br>
-  <sub>Một lần render thật, phát lại đúng tốc độ: phim dài 2 phút 15 giây, 1080x1920. Script chụp màn hình tôi dùng trước đây mất hơn bốn phút. Mỗi ô là hai frame, mỗi màu là một trình duyệt.</sub>
+  <sub>Phim này là một <a href="examples/film">trang web</a>. frameswarm render 40 giây phim, có cả âm thanh, trong 6,8 giây trên RTX 3070. <a href="bench/screenshot-loop.js">Script chụp màn hình từng frame</a> mất 131 giây.<br>GitHub chỉ phát video đến 10 MB, nên bản này bị nén mạnh hơn bản gốc. Video tự tắt tiếng lúc bắt đầu.</sub>
 </p>
 
 frameswarm dành cho người làm video bằng code: cảnh three.js, shader, animation trên canvas 2D. Bạn viết một trang web vẽ lên canvas, frameswarm biến nó thành file MP4. Nó mở trang đó trong nhiều trình duyệt Chrome chạy ngầm cùng lúc. Mỗi trình duyệt vẽ một đoạn video và mã hoá luôn trên card đồ hoạ.
@@ -55,7 +52,30 @@ Số giây để render một phút video 1920x1080, 30 fps, tính cả lúc kh�
 
 [seek2mp4](https://github.com/TongDucThanhNam/seek2mp4) là công cụ nhanh nhất tôi tìm được cho loại trang này, ngoài frameswarm. Nó nhanh hơn khi mọi thứ đều vẽ bằng WebGL, vì có native module gọi thẳng bộ mã hoá của NVIDIA. frameswarm nhanh hơn khi cảnh dùng thêm canvas 2D, ví dụ để vẽ khuôn mặt, phụ đề hay đồng hồ đo, vì nó tránh được một bước chậm của Chrome. "Chụp từng frame" là kiểu script tự viết thường gặp: một trình duyệt, mỗi frame chụp màn hình một lần rồi đưa vào ffmpeg.
 
-Trung vị của ba lần chạy với cài đặt mặc định của từng công cụ, trên RTX 3070 và Xeon 22 nhân, Windows 10, Chrome 159. Máy ít nhân hơn thì frameswarm mở ít trình duyệt hơn. [Trang số liệu đo](docs/benchmarks.md) (tiếng Anh) nói về các trang đo, cài đặt khác, một phim hoàn chỉnh và chất lượng hình.
+Trung vị của ba lần chạy với cài đặt mặc định của từng công cụ, trên RTX 3070 và Xeon 22 nhân, Windows 10, Chrome 159. Máy ít nhân hơn thì frameswarm mở ít trình duyệt hơn. [Trang số liệu đo](docs/benchmarks.md) (tiếng Anh) nói về các trang đo, cài đặt khác và chất lượng hình.
+
+### Một phim hoàn chỉnh
+
+Phim hoạt hình ngắn làm bằng three.js: dài 2 phút 15 giây, 1080x1920, có âm thanh. frameswarm render 4.042 frame của phim trong 13,3 giây. Script chụp màn hình tôi dùng cho phim này trước đây mất hơn bốn phút.
+
+<table>
+  <tr>
+    <td width="50%">
+
+https://github.com/user-attachments/assets/ec16cd20-f4e0-4c16-b9d0-c2346f946032
+
+</td>
+    <td width="50%">
+
+https://github.com/user-attachments/assets/37a05c2a-4675-4c33-b22f-a54d489e18a9
+
+</td>
+  </tr>
+  <tr>
+    <td align="center">Cả phim, nén lại cho vừa 10 MB</td>
+    <td align="center">Mười hai giây trong phim, đúng nguyên bản frameswarm ghi ra</td>
+  </tr>
+</table>
 
 ## Bắt đầu nhanh
 
@@ -158,7 +178,7 @@ const { frames, elapsed } = await render({ page: 'scene.html', out: 'video.mp4',
 
 ## Chạy được trên máy nào
 
-Đây là phiên bản 0.1. Tôi đã render một phim hoàn chỉnh bằng nó, nhưng mới thử trên ít máy, và các tuỳ chọn còn có thể thay đổi.
+Đây là phiên bản 0.1. Tôi đã làm hai phim trên trang này bằng nó, nhưng mới thử trên ít máy, và các tuỳ chọn còn có thể thay đổi.
 
 | Hệ thống | Bộ mã hoá | Đã thử với |
 | --- | --- | --- |
@@ -178,7 +198,7 @@ Nếu máy bạn thuộc loại "chưa" hoặc không có trong bảng, hãy ch�
   </picture>
 </p>
 
-JavaScript và lệnh vẽ của một trang chạy chung một luồng, nên một trang không tận dụng hết được card đồ hoạ. Vì vậy frameswarm mở nhiều trình duyệt, mỗi trình duyệt vẽ một đoạn dài của video. Canvas được đưa thẳng vào bộ mã hoá phần cứng của Chrome. Với phim ở trên, mỗi frame chỉ có khoảng 40 KB ra khỏi trình duyệt, thay vì 8 MB pixel. Sau đó các đoạn được nối lại mà không phải mã hoá lần nữa.
+JavaScript và lệnh vẽ của một trang chạy chung một luồng, nên một trang không tận dụng hết được card đồ hoạ. Vì vậy frameswarm mở nhiều trình duyệt, mỗi trình duyệt vẽ một đoạn dài của video. Canvas được đưa thẳng vào bộ mã hoá phần cứng của Chrome. Với phim hoàn chỉnh ở trên, mỗi frame chỉ có khoảng 40 KB ra khỏi trình duyệt, thay vì 8 MB pixel. Sau đó các đoạn được nối lại mà không phải mã hoá lần nữa.
 
 [How it works](docs/how-it-works.md) (tiếng Anh) giải thích phần còn lại: đồng hồ của trang, âm thanh, bước kiểm tra màu trên Windows, và cách xử lý khi không có bộ mã hoá phần cứng.
 
