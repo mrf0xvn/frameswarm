@@ -31,8 +31,8 @@ const FRAMES_PER_WORKER = 600;
 
 /**
  * Chrome for Windows copies a canvas twice on its way into the encoder and waits for the GPU in between. This switch
- * hands the texture over as it is, which is worth 40 % more frames per second. It is off by default in Chrome and
- * the colours it makes depend on the graphics driver, so it is only used after the encoder has passed `probeEncoder`.
+ * hands the texture over as it is, which doubles the speed of a single browser. It is off by default in Chrome and the
+ * colours it makes depend on the graphics driver, so it is only used after the encoder has passed `probeEncoder`.
  */
 const DIRECT = '--enable-features=MediaFoundationD3DVideoProcessing';
 

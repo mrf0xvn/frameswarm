@@ -40,7 +40,7 @@ The encoder runs at a constant quantizer (`--qp`). Quality is then the same in e
 
 ## Colours
 
-On Windows, Chrome copies a canvas twice on its way into the encoder and waits for the graphics card in between. The feature `MediaFoundationD3DVideoProcessing`, which is off by default, hands the texture over directly. On my machine this gives 40% more frames per second.
+On Windows, Chrome copies a canvas twice on its way into the encoder and waits for the graphics card in between. The feature `MediaFoundationD3DVideoProcessing`, which is off by default, hands the texture over directly. On my machine, that doubles the speed of a single browser, from 190 to 400 frames per second.
 
 The graphics driver then converts the colours, and drivers do not agree on how. So frameswarm tests it the first time it runs on a machine: it encodes a chart of 128 colours, decodes it and measures the result. If the driver uses the wrong range of values, a shader corrects the colours before they go in. If that does not help either, frameswarm uses Chrome's normal path. The answer is stored until the browser, the graphics card or the driver changes. An encoder that was not available gets another chance after an hour.
 

@@ -49,13 +49,13 @@ Seconds to render one minute of 1920x1080 video at 30 frames per second, includi
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-dark.svg">
-    <img src="docs/assets/benchmark-light.svg" alt="Light scene: frameswarm 6.2 s, seek2mp4 4.5 s, screenshot loop 128 s. Heavy scene: frameswarm 8.2 s, seek2mp4 7.6 s, screenshot loop 164 s. Scene with captions: frameswarm 7.8 s, seek2mp4 40.8 s, screenshot loop 236 s." width="640">
+    <img src="docs/assets/benchmark-light.svg" alt="Light scene: frameswarm 5.9 s, seek2mp4 4.5 s, screenshot loop 171 s. Heavy scene: frameswarm 7.4 s, seek2mp4 7.3 s, screenshot loop 199 s. Scene with captions: frameswarm 7.3 s, seek2mp4 37.8 s, screenshot loop 222 s." width="640">
   </picture>
 </p>
 
 [seek2mp4](https://github.com/TongDucThanhNam/seek2mp4) is the fastest other tool I found for pages like these. It is faster when everything is drawn with WebGL, because its native module uses NVIDIA's encoder directly. frameswarm is faster when a scene also uses 2D canvases, for example for faces, captions or gauges, because it avoids a slow step in Chrome. The screenshot loop is the usual home-made script: one browser, one screenshot per frame, piped into ffmpeg.
 
-Median of three runs with the default settings of each tool, on an RTX 3070 and a 22-core Xeon with Windows 10 and Chrome 159. The screenshot loop ran once. With fewer processor cores, frameswarm starts fewer browsers. [Benchmarks](docs/benchmarks.md) describes the pages, other settings, a finished film and the picture quality.
+Median of three runs with the default settings of each tool, on an RTX 3070 and a 22-core Xeon with Windows 10 and Chrome 159. With fewer processor cores, frameswarm starts fewer browsers. [Benchmarks](docs/benchmarks.md) describes the pages, other settings, a finished film and the picture quality.
 
 ## Quick start
 

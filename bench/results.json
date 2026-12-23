@@ -1,7 +1,7 @@
 {
   "seconds": {
-    "light": { "frameswarm": 6.16, "seek2mp4": 4.52, "loop": 128.2 },
-    "heavy": { "frameswarm": 8.2, "seek2mp4": 7.57, "loop": 163.95 },
-    "captions": { "frameswarm": 7.75, "seek2mp4": 40.8, "loop": 236.46 }
+    "light": { "frameswarm": 5.86, "seek2mp4": 4.52, "loop": 171.4 },
+    "heavy": { "frameswarm": 7.4, "seek2mp4": 7.28, "loop": 198.8 },
+    "captions": { "frameswarm": 7.34, "seek2mp4": 37.77, "loop": 221.8 }
   }
 }

@@ -49,13 +49,13 @@ Số giây để render một phút video 1920x1080, 30 fps, tính cả lúc kh�
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-vi-dark.svg">
-    <img src="docs/assets/benchmark-vi-light.svg" alt="Cảnh nhẹ: frameswarm 6,2 giây, seek2mp4 4,5 giây, chụp từng frame 128 giây. Cảnh nặng: frameswarm 8,2 giây, seek2mp4 7,6 giây, chụp từng frame 164 giây. Cảnh có phụ đề: frameswarm 7,8 giây, seek2mp4 40,8 giây, chụp từng frame 236 giây." width="640">
+    <img src="docs/assets/benchmark-vi-light.svg" alt="Cảnh nhẹ: frameswarm 5,9 giây, seek2mp4 4,5 giây, chụp từng frame 171 giây. Cảnh nặng: frameswarm 7,4 giây, seek2mp4 7,3 giây, chụp từng frame 199 giây. Cảnh có phụ đề: frameswarm 7,3 giây, seek2mp4 37,8 giây, chụp từng frame 222 giây." width="640">
   </picture>
 </p>
 
 [seek2mp4](https://github.com/TongDucThanhNam/seek2mp4) là công cụ nhanh nhất tôi tìm được cho loại trang này, ngoài frameswarm. Nó nhanh hơn khi mọi thứ đều vẽ bằng WebGL, vì có native module gọi thẳng bộ mã hoá của NVIDIA. frameswarm nhanh hơn khi cảnh dùng thêm canvas 2D, ví dụ để vẽ khuôn mặt, phụ đề hay đồng hồ đo, vì nó tránh được một bước chậm của Chrome. "Chụp từng frame" là kiểu script tự viết thường gặp: một trình duyệt, mỗi frame chụp màn hình một lần rồi đưa vào ffmpeg.
 
-Trung vị của ba lần chạy với cài đặt mặc định của từng công cụ, trên RTX 3070 và Xeon 22 nhân, Windows 10, Chrome 159. Cách chụp từng frame chỉ chạy một lần. Máy ít nhân hơn thì frameswarm mở ít trình duyệt hơn. [Trang số liệu đo](docs/benchmarks.md) (tiếng Anh) nói về các trang đo, cài đặt khác, một phim hoàn chỉnh và chất lượng hình.
+Trung vị của ba lần chạy với cài đặt mặc định của từng công cụ, trên RTX 3070 và Xeon 22 nhân, Windows 10, Chrome 159. Máy ít nhân hơn thì frameswarm mở ít trình duyệt hơn. [Trang số liệu đo](docs/benchmarks.md) (tiếng Anh) nói về các trang đo, cài đặt khác, một phim hoàn chỉnh và chất lượng hình.
 
 ## Bắt đầu nhanh
 

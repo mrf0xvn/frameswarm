@@ -24,21 +24,21 @@ Seconds from the command to the finished file:
 
 | Tool | Light scene | Heavy scene | Scene with captions |
 | --- | ---: | ---: | ---: |
-| frameswarm | 6.2 | 8.2 | **7.8** |
-| frameswarm, best number of browsers | 5.5 (2) | 7.2 (6) | 7.0 (6) |
-| seek2mp4 0.2.9 | **4.5** | **7.6** | 40.8 |
-| seek2mp4, best number of workers | 4.3 (2) | 6.5 (8) | 20.3 (10) |
-| Screenshot loop | 128.2 | 164.0 | 236.5 |
+| frameswarm | 5.9 | 7.4 | **7.3** |
+| frameswarm, best number of browsers | 5.3 (2) | 6.9 (6) | 6.6 (6) |
+| seek2mp4 0.2.9 | **4.5** | **7.3** | 37.8 |
+| seek2mp4, best number of workers | 4.4 (2) | 6.0 (8) | 18.7 (10) |
+| Screenshot loop | 171.4 | 198.8 | 221.8 |
 
-By default, frameswarm uses four browsers for 1,800 frames on this machine. Bold is the fastest tool with its default settings. Median of three runs. One run before them was not counted, so that shaders were compiled and files were cached. The screenshot loop ran once.
+By default, frameswarm uses four browsers for 1,800 frames on this machine. Bold is the fastest tool with its default settings. Each time is the median of three runs. For the two tools, one run before them was not counted, so that shaders were compiled and files were cached.
 
-frameswarm and seek2mp4 encoded H.264 at quantizer 20. The screenshot loop is [bench/screenshot-loop.js](../bench/screenshot-loop.js): one browser, a JPEG of quality 95 for every frame, encoded with x264, preset veryfast, CRF 20.
+frameswarm and seek2mp4 encoded H.264 at quantizer 20. The screenshot loop is [bench/screenshot-loop.js](../bench/screenshot-loop.js): one browser, a JPEG of quality 95 for every frame, encoded with x264, preset veryfast, CRF 20. Its speed changes from day to day: on another one, it took 128, 164 and 236 seconds. Compared with frameswarm, that is 20 to 30 times as long.
 
 seek2mp4 can also keep running in the background (`--daemon`), which saves the start and makes it faster still for short videos. frameswarm has nothing like that: every render starts its browsers.
 
 ## What limits the speed
 
-**Pages that draw quickly** wait for the encoder. Chrome gets about 430 frames per second out of the encoder of this card with one browser and 520 with several, at 1920x1080. seek2mp4 brings its own module for NVIDIA cards, which is faster than that. More browsers do not help here, and starting them takes time.
+**Pages that draw quickly** wait for the encoder. Chrome gets about 420 frames per second out of the encoder of this card with one browser and 560 with two or more, at 1920x1080. seek2mp4 brings its own module for NVIDIA cards, which is faster than that. More browsers do not help here, and starting them takes time.
 
 **Pages that draw slowly** gain from every browser until the graphics card or the processor is busy. On this machine that is the case with six.
 
@@ -48,7 +48,7 @@ seek2mp4 can also keep running in the background (`--daemon`), which saves the s
 
 An animated short made with three.js: 2 minutes and 15 seconds, 4,042 frames of 1080x1920 at 30 frames per second, with sound. It is not public, so you cannot repeat this one.
 
-frameswarm rendered it in 13.3 seconds with six browsers, which is 304 frames per second. The script that I used for this film before took more than four minutes: `canvas.toDataURL()` as JPEG for every frame, piped into x264.
+frameswarm rendered it in 13.3 seconds with six browsers, which is 304 frames per second. In other runs it took 12 to 14 seconds. The script that I used for this film before took more than four minutes: `canvas.toDataURL()` as JPEG for every frame, piped into x264.
 
 The animation at the top of the README is a recording of this render. [docs/run](run) contains the time of every second frame and the page that draws them.
 
