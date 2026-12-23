@@ -16,5 +16,6 @@ Every file is a complete page. To render it, save the file and run its command. 
 | <a href="lottie.html"><img src="../docs/assets/examples/lottie.webp" alt="Coloured rings, partly open" width="160"></a> | A Lottie animation | `frameswarm lottie.html` |
 | <a href="p5.html"><img src="../docs/assets/examples/p5.webp" alt="Wavy rings in yellow, green and blue" width="160"></a> | An unchanged p5.js sketch | `frameswarm p5.html --loop --workers 1 --duration 10` |
 | <a href="physics.html"><img src="../docs/assets/examples/physics.webp" alt="Hundreds of coloured balls falling between pegs" width="160"></a> | A simulation with Matter.js | `frameswarm physics.html --loop --workers 1 --duration 10` |
+| <a href="film"><img src="../docs/assets/examples/film.webp" alt="Six cheerful browser windows with arms and legs" width="160"></a> | The film at the top of the README: figures and an island with three.js, a shader, and text on 2D canvases. It needs the whole folder. | `frameswarm film/index.html` |
 
 `lottie.html` also needs `lottie.json` next to it. The page for p5.js prints two errors about a missing translation file. You can ignore them.
