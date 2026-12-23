@@ -2,7 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { Chrome, describeException, SetupError } from './chrome.js';
 import { acquireProfile } from './profile.js';
 
-const RUNTIME = await readFile(new URL('./page/runtime.js', import.meta.url), 'utf8');
+/** @param {string} name */
+const script = (name) => readFile(new URL(`./page/${name}.js`, import.meta.url), 'utf8');
+const SCRIPTS = (await Promise.all(['textures', 'runtime'].map(script))).join('\n');
 const VIDEO = 1;
 const RAW = 2;
 const STILL = 3;
@@ -105,7 +107,7 @@ export class Worker {
     await Promise.all([
       page.send('Log.enable'),
       page.send('Page.setBypassCSP', { enabled: true }), // a strict policy would forbid the socket
-      page.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (window === top) { ${RUNTIME}\n${start}; }` }),
+      page.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (window === top) { ${SCRIPTS}\n${start}; }` }),
       forget && page.send('Storage.clearDataForOrigin', { origin: new URL(url).origin, storageTypes: 'all' }),
     ]);
     this.#partner = url;

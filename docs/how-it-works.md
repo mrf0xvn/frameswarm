@@ -34,7 +34,7 @@ The browsers are the Chrome, Edge or Chromium on your machine, in headless mode,
 
 ## Encoding inside the browser
 
-After each frame, the canvas goes into the hardware encoder of the browser as a texture (`VideoEncoder` from WebCodecs). Only the encoded video leaves the browser. In the film from the [benchmarks](benchmarks.md#a-finished-film), that is about 40 KB per frame, instead of 8 MB of pixels.
+After each frame, the canvas goes into the hardware encoder of the browser as a texture (`VideoEncoder` from WebCodecs). Only the encoded video leaves the browser. In the animated short from the [benchmarks](benchmarks.md#two-films), that is about 40 KB per frame, instead of 8 MB of pixels.
 
 The encoder runs at a constant quantizer (`--qp`). Quality is then the same in every part of the video, and no rate control has to be carried over from one part to the next.
 
@@ -97,6 +97,7 @@ ffmpeg uses NVENC, VideoToolbox, Quick Sync or AMF if they work, and x264 or x26
 | `src/swarm.js` | Starts browsers and replaces dead ones. |
 | `src/worker.js` | One browser with the page open, and the conversation with it. |
 | `src/page/runtime.js` | Runs inside the page: clock, drawing, encoding, comparison. |
+| `src/page/textures.js` | Runs inside the page: puts 2D canvases into WebGL textures faster than Chrome. |
 | `src/page/audio.js` | Runs in an empty page: turns a sound file into AAC. |
 | `src/sink.js`, `src/mp4.js`, `src/h264.js` | Put the encoded frames in order and write the MP4. |
 | `src/ffmpeg.js` | The path through ffmpeg. |

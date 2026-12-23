@@ -414,6 +414,11 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     }
   });
 
+  test('a 2D canvas as a texture has the right colours, and nothing else changes', async () => {
+    const textures = fileURLToPath(new URL('./pages/textures.html', import.meta.url));
+    assert.equal((await stills({ page: textures, times: [0], out: join(folder, 'textures'), size, angle, ...quiet })).length, 1);
+  });
+
   test('stills', async () => {
     const files = await stills({ page: page('odd'), times: [0.5, 1, 2.25], out: join(folder, 'stills'), size, angle, ...quiet });
     assert.equal(files.length, 3);

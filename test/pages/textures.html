@@ -1,0 +1,288 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>2D canvases as textures</title>
+<canvas width="320" height="240"></canvas>
+<iframe hidden></iframe>
+<script>
+  // frameswarm puts 2D canvases into sRGB textures in a way of its own (src/page/textures.js). Whatever a page does, the
+  // result has to be what Chrome alone would do. frameswarm leaves frames within the page alone, so every case below runs
+  // twice: with canvases of this document and with canvases of the frame. seek() throws if the answers differ.
+  const SIZE = 640; // large enough for the detour
+  const LARGE_ENOUGH = [160, SIZE];
+
+  // 256 colours, or one.
+  function paint(doc, width = SIZE, height = width, { colour, alpha = 1 } = {}) {
+    const canvas = Object.assign(doc.createElement('canvas'), { width, height });
+    const pen = canvas.getContext('2d');
+    for (let i = 0; i < 256; i++) {
+      pen.fillStyle = colour ?? `rgb(${i} ${255 - i} ${(i * 7) % 256} / ${alpha})`;
+      pen.fillRect((i % 16) * (width / 16), Math.floor(i / 16) * (height / 16), width / 16, height / 16);
+    }
+    return canvas;
+  }
+
+  function texture(gl, levels = 1, width = SIZE, height = width) {
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    if (levels) gl.texStorage2D(gl.TEXTURE_2D, levels, gl.SRGB8_ALPHA8, width, height);
+    return gl.getParameter(gl.TEXTURE_BINDING_2D);
+  }
+  const put = (gl, canvas, level = 0, x = 0, y = 0) => gl.texSubImage2D(gl.TEXTURE_2D, level, x, y, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+
+  function read(gl, map, { level = 0, x = 5, y = 5, width = 1, height = width } = {}) {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, gl.createFramebuffer());
+    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, map, level);
+    const pixels = new Uint8Array(4 * width * height);
+    gl.readPixels(x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    return pixels;
+  }
+
+  function program(gl, vertex, fragment = 'void main() { colour = vec4(1.0); }', varying) {
+    const made = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, `precision highp float; out vec4 colour; ${fragment}`]]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, `#version 300 es\n${source}`);
+      gl.compileShader(shader);
+      gl.attachShader(made, shader);
+    }
+    if (varying) gl.transformFeedbackVaryings(made, [varying], gl.INTERLEAVED_ATTRIBS);
+    gl.linkProgram(made);
+    return made;
+  }
+  const FULL = 'void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.5, 1.0); }';
+  const pause = () => new Promise((next) => setTimeout(next, 10));
+
+  const STATE = ['CURRENT_PROGRAM', 'VERTEX_ARRAY_BINDING', 'DRAW_FRAMEBUFFER_BINDING', 'READ_FRAMEBUFFER_BINDING', 'ACTIVE_TEXTURE', 'TEXTURE_BINDING_2D', 'SAMPLER_BINDING',
+    'VIEWPORT', 'SCISSOR_BOX', 'COLOR_WRITEMASK', 'SCISSOR_TEST', 'BLEND', 'DEPTH_TEST', 'STENCIL_TEST', 'CULL_FACE', 'RASTERIZER_DISCARD', 'SAMPLE_COVERAGE', 'SAMPLE_ALPHA_TO_COVERAGE'];
+
+  const cases = {
+    'nothing else changes': (gl, doc) => {
+      // A context in the middle of something else, with settings that would get in the way.
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, gl.createFramebuffer());
+      gl.useProgram(program(gl, FULL));
+      gl.bindVertexArray(gl.createVertexArray());
+      gl.viewport(3, 5, 70, 90);
+      gl.scissor(1, 2, 30, 40);
+      for (const name of STATE.slice(10)) gl.enable(gl[name]);
+      gl.colorMask(true, false, true, false);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindSampler(3, gl.createSampler());
+      const map = texture(gl);
+      const state = () => STATE.map((name) => gl.getParameter(gl[name])).map((value) => (value?.length ? [...value].join() : value));
+      const before = state();
+      put(gl, paint(doc));
+      const after = state();
+      return [STATE.filter((_, i) => before[i] !== after[i]), read(gl, map, { width: SIZE })];
+    },
+    'levels of its own': (gl, doc) => {
+      const map = texture(gl, 0);
+      for (let level = 0, size = 1024; size; level++, size >>= 1) {
+        gl.texImage2D(gl.TEXTURE_2D, level, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, paint(doc, size, size, { colour: `rgb(${200 - level * 20} 90 40)` }));
+      }
+      return [0, 1, 2, 5].map((level) => read(gl, map, { level }));
+    },
+    'the first levels missing': (gl, doc) => {
+      const map = texture(gl, 0);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, paint(doc));
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0);
+      return read(gl, map, { width: 300 });
+    },
+    'the first levels missing, but not from the start': (gl, doc) => {
+      const map = texture(gl, 0);
+      for (const level of [0, 1, 0]) {
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, level);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, paint(doc, SIZE, SIZE, { colour: `rgb(${level * 90} 50 90)` }));
+      }
+      return read(gl, map, { width: 300 });
+    },
+    'one level of many': (gl, doc) => {
+      const map = texture(gl, 3, 1400);
+      put(gl, paint(doc), 1, 31, 17);
+      return [read(gl, map, { level: 1, width: 700 }), read(gl, map, { level: 0 })];
+    },
+    'width and height given': (gl, doc) => {
+      const map = texture(gl, 0);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, SIZE, SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, paint(doc));
+      const place = texture(gl, 1, 800);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 10, 10, 100, 100, gl.RGBA, gl.UNSIGNED_BYTE, paint(doc)); // only the corner of the canvas
+      return [read(gl, map, { width: SIZE }), read(gl, place, { width: 800 })];
+    },
+    'a cube': (gl, doc) => {
+      const map = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP, map);
+      gl.texImage2D(gl.TEXTURE_CUBE_MAP_NEGATIVE_X, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, paint(doc));
+      gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_NEGATIVE_X, map, 0);
+      const pixels = new Uint8Array(4);
+      gl.readPixels(300, 300, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels;
+    },
+    'no longer in sRGB': (gl, doc) => {
+      const map = texture(gl, 0);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, paint(doc));
+      gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+      const other = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, other);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, SIZE, SIZE);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, other, 0);
+      gl.bindTexture(gl.TEXTURE_2D, map);
+      gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 0, 0, SIZE, SIZE, 0);
+      put(gl, paint(doc));
+      return read(gl, map, { width: SIZE });
+    },
+    'too large for the texture': (gl, doc) => {
+      const map = texture(gl, 1, 600);
+      put(gl, paint(doc));
+      return read(gl, map);
+    },
+    'wrong format': (gl, doc) => {
+      const map = texture(gl);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGB, gl.UNSIGNED_BYTE, paint(doc));
+      return read(gl, map);
+    },
+    'a buffer to upload from': (gl, doc) => {
+      put(gl, paint(doc, SIZE, SIZE, { colour: '#f00' }), texture(gl) && 0);
+      const map = texture(gl);
+      gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, gl.createBuffer());
+      put(gl, paint(doc));
+      return read(gl, map);
+    },
+    'a program that is deleted while in use': (gl, doc) => {
+      const own = program(gl, FULL);
+      gl.useProgram(own);
+      gl.deleteProgram(own);
+      texture(gl);
+      put(gl, paint(doc));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const pixels = new Uint8Array(4);
+      gl.readPixels(5, 5, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels;
+    },
+    'lines instead of areas': (gl, doc) => {
+      const mode = gl.getExtension('WEBGL_polygon_mode');
+      mode?.polygonModeWEBGL(gl.FRONT_AND_BACK, mode.LINE_WEBGL);
+      const map = texture(gl);
+      put(gl, paint(doc));
+      return read(gl, map, { width: SIZE });
+    },
+    'transform feedback': (gl, doc) => {
+      const buffer = gl.createBuffer();
+      gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, buffer);
+      gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, 4, gl.STATIC_READ);
+      gl.useProgram(program(gl, 'out float value; void main() { value = 7.0; gl_Position = vec4(0.0); gl_PointSize = 1.0; }', undefined, 'value'));
+      const map = texture(gl);
+      gl.beginTransformFeedback(gl.POINTS);
+      put(gl, paint(doc));
+      gl.drawArrays(gl.POINTS, 0, 1);
+      gl.endTransformFeedback();
+      const value = new Float32Array(1);
+      gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, value);
+      return [value, read(gl, map)];
+    },
+    'blending for one of two pictures': (gl, doc) => {
+      const indexed = gl.getExtension('OES_draw_buffers_indexed');
+      if (!indexed) return 'cannot';
+      gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+      const both = [0, 1].map((i) => {
+        gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 8, 8);
+        const map = gl.getParameter(gl.TEXTURE_BINDING_2D);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, map, 0);
+        return map;
+      });
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      gl.clearColor(0.5, 0.5, 0.5, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.enable(gl.BLEND);
+      indexed.disableiOES(gl.BLEND, 1);
+      gl.viewport(0, 0, 8, 8);
+      texture(gl);
+      put(gl, paint(doc));
+      const two = '#version 300 es\nprecision highp float; layout(location = 0) out vec4 a; layout(location = 1) out vec4 b; void main() { a = b = vec4(0.2); }';
+      const own = gl.createProgram();
+      for (const [type, source] of [[gl.VERTEX_SHADER, `#version 300 es\n${FULL}`], [gl.FRAGMENT_SHADER, two]]) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        gl.attachShader(own, shader);
+      }
+      gl.linkProgram(own);
+      gl.useProgram(own);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return both.map((map) => read(gl, map));
+    },
+    'a context that comes back': async (_, doc) => {
+      const canvas = doc.createElement('canvas');
+      let gl;
+      canvas.addEventListener('webglcontextlost', (event) => event.preventDefault());
+      const back = new Promise((next) =>
+        canvas.addEventListener('webglcontextrestored', () => {
+          const map = texture(gl);
+          put(gl, paint(doc));
+          next([read(gl, map, { width: SIZE }), gl.getParameter(gl.COLOR_WRITEMASK).join(), gl.getError()]);
+        }),
+      );
+      gl = canvas.getContext('webgl2');
+      gl.colorMask(true, false, true, false);
+      texture(gl);
+      put(gl, paint(doc));
+      const extension = gl.getExtension('WEBGL_lose_context');
+      extension.loseContext();
+      await pause();
+      extension.restoreContext();
+      return back;
+    },
+  };
+  for (const size of LARGE_ENOUGH) {
+    for (const alpha of [1, 0.6]) {
+      for (const [flip, premultiply] of [[true, false], [false, true]]) {
+        cases[`${size} pixels, alpha ${alpha}${flip ? ', upside down' : ''}${premultiply ? ', premultiplied' : ''}`] = (gl, doc) => {
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply);
+          const place = texture(gl, 1, 700);
+          put(gl, paint(doc, size, size, { alpha }), 0, 37, 21);
+          const whole = texture(gl, 0);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, paint(doc, size, size, { alpha }));
+          return [read(gl, place, { width: 700 }), read(gl, whole, { width: size })];
+        };
+      }
+    }
+    // One cannot draw into a texture without alpha, but sample it.
+    cases[`${size} pixels without alpha`] = (gl, doc) => {
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8, gl.RGB, gl.UNSIGNED_BYTE, paint(doc, size));
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.useProgram(program(gl, FULL, 'uniform sampler2D map; void main() { colour = texelFetch(map, ivec2(gl_FragCoord.xy), 0); }'));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const pixels = new Uint8Array(4 * 64 * 64);
+      gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels;
+    };
+  }
+
+  // Lists of bytes may differ by one, everything else has to be the same.
+  function apart(a, b) {
+    if (a?.constructor?.name === 'Uint8Array') return a.length !== b.length || a.some((value, i) => Math.abs(value - b[i]) > 1);
+    if (Array.isArray(a)) return a.length !== b.length || a.some((value, i) => apart(value, b[i]));
+    return String(a) !== String(b);
+  }
+  const brief = (value) => (Array.isArray(value) ? `[${value.map(brief)}]` : value?.length > 8 ? `${value.slice(0, 8)}...` : String(value));
+
+  window.duration = 0.1;
+  window.seek = async () => {
+    for (const [name, run] of Object.entries(cases)) {
+      const answers = [];
+      for (const doc of [document, document.querySelector('iframe').contentDocument]) {
+        const gl = Object.assign(doc.createElement('canvas'), { width: 64, height: 64 }).getContext('webgl2');
+        const answer = await run(gl, doc);
+        const errors = [];
+        for (let error; (error = gl.getError()) && errors.length < 9; ) errors.push(error);
+        answers.push([answer, errors]);
+        gl.getExtension('WEBGL_lose_context').loseContext(); // there can only be a few at a time
+      }
+      if (apart(...answers)) throw new Error(`${name}: ${brief(answers[0])} instead of ${brief(answers[1])}`);
+    }
+    document.querySelector('canvas').getContext('2d').fillRect(0, 0, 50, 50);
+  };
+</script>

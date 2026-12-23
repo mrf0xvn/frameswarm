@@ -37,7 +37,7 @@ frameswarm scene.html -o video.mp4 --audio music.wav --fps 60
 | `--codec <name>` | `h264` | `h264` or `hevc`. HEVC files are smaller, but fewer players can show them. |
 | `--gop <frames>` | two seconds | Keyframe interval. |
 | `--audio <file>` | | Adds a soundtrack: WAV, MP3, AAC, Ogg, FLAC and whatever else Chrome can decode, or ffmpeg if it is installed. Surround sound becomes stereo. The video keeps its length: longer sound is cut, shorter sound is followed by silence. With `--from`, the sound starts there too. |
-| `--audio-bitrate <k>` | `192` | AAC, in kbit/s, from 32 to 512. |
+| `--audio-bitrate <k>` | `192` | AAC, in kbit/s, from 32 to 512. On Windows, Chrome can encode 96, 128, 160 and 192. For other values, ffmpeg adds the sound at the end, which takes a second or two longer. |
 | `--verify <frames>` | one per browser | How many frames of the finished file to [compare with the page](how-it-works.md#checking-the-result). `0` turns it off, which is the default for `--loop --workers 1`. |
 
 If you press Ctrl+C, frameswarm removes the unfinished file.

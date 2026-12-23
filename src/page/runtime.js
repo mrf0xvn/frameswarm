@@ -60,13 +60,10 @@
   // rendered again elsewhere. Pages also throw contexts away themselves, for example after trying out what WebGL can do.
   const watched = new WeakSet();
   const discarded = new WeakSet();
-  /** The 2D context of every canvas that has one. */
-  const flat = new WeakMap();
   for (const { prototype } of [HTMLCanvasElement, OffscreenCanvas]) {
     const { getContext } = prototype;
     prototype.getContext = function (...args) {
       const context = getContext.apply(this, args);
-      if (context && args[0] === '2d') flat.set(this, context);
       if (context && /^webgl/.test(args[0]) && !watched.has(this)) {
         watched.add(this);
         this.addEventListener('webglcontextlost', () => discarded.has(this) || tell({ type: 'crashed', message: 'WebGL context lost' }));
@@ -96,42 +93,6 @@
       return device;
     };
   }
-
-  // ---------- 2D canvases as textures ----------
-
-  // Faces and captions are often painted on a small 2D canvas and put into a scene as a texture. Chrome keeps the canvas
-  // on the graphics card. Copying it into a texture is quick there, but not if the texture is in sRGB, as pictures are in
-  // three.js: then Chrome reads the canvas back, converts it and uploads it again. From ordinary memory that is much
-  // quicker: a frame with a dozen faces and a caption takes 10 ms instead of 58. Chrome moves a canvas there for good when
-  // it has been read a few times.
-  const SRGB8 = 0x8c41;
-  const SRGB8_ALPHA8 = 0x8c43;
-  const READS = 3;
-  const srgb = new WeakSet();
-  const moved = new WeakSet();
-  function moveToMemory(source) {
-    const context = flat.get(source);
-    if (!context || moved.has(source)) return;
-    moved.add(source);
-    for (let i = 0; i < READS; i++) context.getImageData(0, 0, 1, 1);
-  }
-  const isSrgb = (format) => format === SRGB8_ALPHA8 || format === SRGB8;
-  const { texStorage2D, texImage2D, texSubImage2D } = WebGL2RenderingContext.prototype;
-  Object.assign(WebGL2RenderingContext.prototype, {
-    texStorage2D(target, levels, format, ...size) {
-      if (target === this.TEXTURE_2D && isSrgb(format)) srgb.add(this.getParameter(this.TEXTURE_BINDING_2D));
-      return texStorage2D.call(this, target, levels, format, ...size);
-    },
-    texImage2D(...args) {
-      if (isSrgb(args[2])) moveToMemory(args.at(-1));
-      return texImage2D.apply(this, args);
-    },
-    texSubImage2D(...args) {
-      const source = args.at(-1);
-      if (flat.has(source) && args[0] === this.TEXTURE_2D && srgb.has(this.getParameter(this.TEXTURE_BINDING_2D))) moveToMemory(source);
-      return texSubImage2D.apply(this, args);
-    },
-  });
 
   // ---------- time and chance ----------
 

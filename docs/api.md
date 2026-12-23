@@ -37,7 +37,7 @@ console.log(`${result.frames} frames in ${result.elapsed.toFixed(1)} s`);
 | `qp` | `number` | `20` | Quality from 0 to 51. Lower values look better and make larger files. |
 | `gop` | `number` | two seconds | Keyframe interval in frames. |
 | `audio` | `string` | | Sound file to add, in any format that Chrome or an installed ffmpeg can read. With `from`, it starts there too. |
-| `audioBitrate` | `number` | `192000` | Bits per second. |
+| `audioBitrate` | `number` | `192000` | Bits per second. 96000, 128000, 160000 and 192000 are the quickest on Windows. |
 | `seek` | `string` | `window.seek` or `window.frame` | Expression for the function that draws a frame. |
 | `loop` | `boolean` | `false` | For a page without such a function: runs its own animation loop. |
 | `canvas` | `string` | found | CSS selector. |
