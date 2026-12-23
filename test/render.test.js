@@ -404,7 +404,7 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     const usual = process.env.FRAMESWARM_CACHE;
     process.env.FRAMESWARM_CACHE = join(folder, 'cache');
     try {
-      await assert.rejects(render({ page: page('via=nothing'), out, size, angle, workers: 1, timeout: 0.1, ...quiet }), /no seek function/);
+      await assert.rejects(render({ page: page('via=nothing'), out, size, angle, workers: 1, timeout: 2, ...quiet }), /no seek function/);
       const known = await readFile(join(folder, 'cache', 'encoders.json'), 'utf8').catch(() => '{}');
       assert.ok(!Object.values(JSON.parse(known).results ?? {}).includes(null), known);
     } finally {

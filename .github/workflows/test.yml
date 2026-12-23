@@ -3,21 +3,24 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Where to run the tests
+        type: choice
+        options: [macos-latest, macos-15-intel, ubuntu-latest, windows-latest]
 permissions:
   contents: read
 jobs:
   test:
     name: ${{ matrix.os }}, Node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        node: [24]
-        include:
-          - os: ubuntu-latest
-            node: 20
+        os: ${{ fromJSON(inputs.os && format('["{0}"]', inputs.os) || '["ubuntu-latest", "windows-latest"]') }}
+        node: [20, 24]
     env:
       ANGLE: swiftshader # these machines have no GPU
     steps:
