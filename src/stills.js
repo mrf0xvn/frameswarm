@@ -20,7 +20,7 @@ export async function stills({ page, times, out, format = 'png', fps = 30, timeo
     const runtime = { fps: parseFps(fps), gop: 1, qp: 0, codec: 'h264', seek, loop, canvas, base: 0, raw: true, pictures: true };
     await Promise.all(
       Array.from({ length: count }, async (_, i) => {
-        const { worker } = await swarm.launch({ ...runtime, share: i / count }, i);
+        const { worker } = await swarm.launch(runtime, i);
         // Neighbours in time stay in one browser, for the same reason as in a render.
         for (let n = Math.floor((i * times.length) / count); n < Math.floor(((i + 1) * times.length) / count); n++) {
           await writeFile(files[n], await worker.still(times[n], FORMATS[format]));

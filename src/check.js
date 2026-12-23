@@ -19,7 +19,7 @@ export async function check({ page, frames = 100, fps: rate = 30, duration, time
   const swarm = await Swarm.open({ page, root, size, timeout: timeout * 1000, chrome, angle, chromeArgs, log: onlog });
   try {
     const runtime = { fps, gop: 1, qp: 0, codec: 'h264', seek, loop, canvas, base: 0, duration, raw: true, pictures: true };
-    const browsers = await Promise.all([0, 0.5].map((share, slot) => swarm.launch({ ...runtime, share }, slot)));
+    const browsers = await Promise.all([0, 1].map((slot) => swarm.launch(runtime, slot)));
     const { info } = browsers[0];
     const total = countFrames(duration ?? info.duration, fps);
     const count = Math.min(frames, total);

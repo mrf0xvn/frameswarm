@@ -69,7 +69,7 @@ frameswarm check scene.html
 
 It draws 100 frames in two browsers. In the first, each comes right after the frame before it, as in a video. In the second, they come out of order. Then it lists the frames that differ, with the time and the place in the picture. `--frames 500` checks more frames. The comparison uses a quarter of the width and height, so a small difference can go unnoticed.
 
-Each browser also calls `seek` once at the start for a frame that is thrown away. So `seek` is called more often than the video has frames.
+Each browser first calls `seek(0)` for a frame that is thrown away, as if the page were opened at the beginning. So `seek` is called more often than the video has frames, and whatever a library remembers from the first frame it draws is the same in every browser.
 
 ## Time and random numbers
 

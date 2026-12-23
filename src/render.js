@@ -259,7 +259,7 @@ async function renderWith({ swarm, partial, sinks, errands, signal }, way, job, 
   const helper = { url: swarm.server.blank, chrome: swarm.chrome, angle: job.angle, args: switches(way, job), signal };
   const { seek, loop, canvas, base, duration } = job;
   const runtime = { fps, gop, qp, codec, seek, loop, canvas, base, duration, raw, alone: workers === 1 };
-  const launches = Array.from({ length: workers }, (_, i) => swarm.launch({ ...runtime, share: i / workers }, i));
+  const launches = Array.from({ length: workers }, (_, i) => swarm.launch(runtime, i));
   const probe = raw ? null : tested ? Promise.resolve(tested) : swarm.identity.then((identity) => probeEncoder(helper, { codec, fps }, identity));
   if (probe) errands.push(probe.catch(() => {}));
   else swarm.identity.then((identity) => remember({ identity })).catch(() => {}); // so that a new driver gets a new chance

@@ -329,10 +329,12 @@
   }
 
   /**
-   * Waits for the page and draws the first frame of this browser, which nobody sees. With --loop, what is waiting for an
-   * animation frame may not be the loop yet, but something the page does once, such as to start loading. A loop comes back.
+   * Waits for the page and draws its first frame, which nobody sees. Whatever part of the video this browser gets, it is the
+   * frame at 0 seconds, as if the page were simply opened: three.js, for example, measures moving instances once, in the
+   * first frame it draws, and would hide them in one part and not in another. With --loop, what is waiting for an animation
+   * frame may not be the loop yet, but something the page does once, such as to start loading. A loop comes back.
    */
-  async function rehearse(index) {
+  async function rehearse() {
     const deadline = machine.now() + config.loadTimeout;
     const once = new Set();
     for (;;) {
@@ -340,7 +342,7 @@
       const waiting = [...callbacks.values()].map(String);
       if (config.loop && waiting.some((text) => once.has(text))) break;
       waiting.forEach((text) => once.add(text));
-      await draw(index(), true);
+      await draw(-config.base, true);
       if (!config.loop || callbacks.size) break;
       loading = true;
       resting = false;
@@ -946,14 +948,8 @@
     socket.onmessage = (event) => command(JSON.parse(event.data));
     config.raw ||= typeof VideoEncoder === 'undefined'; // on a page that Chrome does not call secure
     if (!config.raw) openEncoder({ width: innerWidth, height: innerHeight }); // most canvases are as large as the window
-    let duration;
-    // The first drawing finds the canvas. Draw where this worker is going to start, so that nothing is compiled for nothing.
-    await rehearse(() => {
-      duration = pageDuration();
-      const seconds = config.duration ?? duration;
-      const frames = seconds ? Math.max(0, (seconds * config.fps.num) / config.fps.den - (config.duration ? 0 : config.base)) : 0;
-      return Math.floor((config.share * frames) / config.gop) * config.gop;
-    });
+    await rehearse();
+    const duration = pageDuration();
     canvas = findCanvas();
     if (!config.pictures && (canvas.width % 2 || canvas.height % 2))
       throw new Error(`The canvas is ${canvas.width}x${canvas.height}. Video needs an even width and height.`);

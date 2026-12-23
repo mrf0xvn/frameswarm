@@ -140,6 +140,18 @@
     };
   }
 
+  if (via === 'first') {
+    // Takes a measure once, from the first frame it draws, and keeps to it. three.js does that with moving instances.
+    const steady = draw;
+    let measure;
+    draw = (seconds, frame) => {
+      steady(seconds, frame);
+      measure ??= frame;
+      context.fillStyle = '#ff0';
+      context.fillRect(measure % 280, 200, 40, 40);
+    };
+  }
+
   if (query.has('crash')) {
     const steady = draw;
     const other = document.createElement('canvas');

@@ -425,6 +425,11 @@ describe('render', { skip: !hasChrome && 'no Chrome', concurrency: false }, () =
     for (const file of files) assert.equal((await readFile(file)).toString('latin1', 1, 4), 'PNG');
   });
 
+  test('what a page keeps from its first frame is the same in every browser', async () => {
+    const { frames, different } = await compare({ page: page('via=first&duration=4'), size, angle, frames: 20, ...quiet });
+    assert.deepEqual({ frames, different }, { frames: 20, different: [] });
+  });
+
   for (const query of ['via=random', 'via=random&late', 'via=random&watched', 'via=random&batches']) {
     test(`random numbers are the same in every browser, and whichever frame came before (${query})`, async () => {
       const { frames, different } = await compare({ page: page(`${query}&duration=4`), size, angle, frames: 20, ...quiet });
