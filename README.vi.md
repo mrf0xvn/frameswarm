@@ -79,7 +79,7 @@ https://github.com/user-attachments/assets/37a05c2a-4675-4c33-b22f-a54d489e18a9
 
 ## Bắt đầu nhanh
 
-Bạn cần Node 20.11 trở lên, git, và Chrome hoặc Edge. Trên Linux cần thêm ffmpeg.
+Bạn cần Node 20.11 trở lên, và Chrome hoặc Edge. Trên Linux cần thêm ffmpeg.
 
 Lưu đoạn này thành `scene.html`:
 
@@ -105,7 +105,7 @@ Lưu đoạn này thành `scene.html`:
 Rồi render:
 
 ```sh
-npx github:mrf0xvn/frameswarm scene.html -o video.mp4
+npx frameswarm scene.html -o video.mp4
 ```
 
 ```text
@@ -149,7 +149,7 @@ Mọi thứ vẽ lên canvas: 2D, WebGL hay WebGPU, có hoặc không dùng thư
 Cài lệnh:
 
 ```sh
-npm install --global github:mrf0xvn/frameswarm
+npm install --global frameswarm
 ```
 
 Rồi dùng, ví dụ:
@@ -166,7 +166,7 @@ frameswarm doctor                                      # máy này làm được
 
 [Tài liệu dòng lệnh](docs/cli.md) (tiếng Anh) liệt kê mọi tuỳ chọn.
 
-Để gọi từ Node, cài vào dự án bằng `npm install github:mrf0xvn/frameswarm`:
+Để gọi từ Node, cài vào dự án bằng `npm install frameswarm`:
 
 ```js
 import { render } from 'frameswarm';
@@ -176,9 +176,19 @@ const { frames, elapsed } = await render({ page: 'scene.html', out: 'video.mp4',
 
 `stills`, `check` và `doctor` cũng là các hàm. Có sẵn type cho TypeScript. Xem [tài liệu API](docs/api.md) (tiếng Anh).
 
+### Dùng với AI agent
+
+Nếu Claude Code, Codex, Cursor, Gemini CLI hay một coding agent khác viết cảnh cho bạn, hãy đưa cho nó [skill của frameswarm](skills/frameswarm/SKILL.md):
+
+```sh
+npx skills add mrf0xvn/frameswarm
+```
+
+Agent sẽ biết cách viết một trang render đúng, và sẽ tự kiểm tra, xem hình trước khi render. Bạn có thể yêu cầu, ví dụ: "Làm video dọc 10 giây cảnh tên lửa cất cánh bằng three.js, rồi render bằng frameswarm."
+
 ## Chạy được trên máy nào
 
-Đây là phiên bản 0.1. Tôi đã làm hai phim trên trang này bằng nó, nhưng mới thử trên ít máy, và các tuỳ chọn còn có thể thay đổi.
+Đây là phiên bản 0.1. Tôi đã làm hai phim trên trang này bằng nó, nhưng mới thử trên ít máy, và các tuỳ chọn còn có thể thay đổi. Tôi làm frameswarm cùng Claude, một AI coding agent. Claude viết phần lớn mã; tôi quyết định nó phải làm gì và thử trên phim của mình.
 
 | Hệ thống | Bộ mã hoá | Đã thử với |
 | --- | --- | --- |
@@ -223,5 +233,7 @@ Báo lỗi, báo kết quả trên phần cứng mới và pull request đều �
 [AGPL-3.0](LICENSE). Bạn được dùng frameswarm cho mọi việc, kể cả công việc có thu tiền, và được sửa để dùng riêng. Nếu bạn đưa nó cho người khác, dù đã sửa hay chưa, dù riêng lẻ hay nằm trong một phần mềm lớn hơn, bạn phải cung cấp mã nguồn cho họ theo cùng giấy phép. Điều này cũng áp dụng khi bạn sửa nó rồi cho người khác dùng qua mạng.
 
 **Trang và video của bạn là của bạn.** Một [quyền bổ sung](NOTICE.md) (tiếng Anh) nói rõ điều này: render một trang bằng frameswarm không khiến trang đó phải theo AGPL. Các file do frameswarm ghi ra cũng không phải theo AGPL.
+
+[Skill](skills/frameswarm) và các [trang ví dụ](examples/README.md) theo [giấy phép MIT](skills/frameswarm/LICENSE), nên bạn cứ lấy làm điểm bắt đầu. Bộ phim không nằm trong số đó.
 
 Nếu AGPL không hợp với sản phẩm của bạn, hãy gửi email tới foxvn.work@gmail.com để hỏi về giấy phép thương mại.

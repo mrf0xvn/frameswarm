@@ -8,7 +8,6 @@
 | --- | --- |
 | Node 20.11 or newer | always |
 | Chrome, Edge or Chromium | always. Tested with Chrome 159 and Chromium 156. |
-| git | to install from GitHub |
 | ffmpeg | on Linux. Elsewhere only if the browser has no hardware encoder or cannot read your sound file, or if you choose an ffmpeg encoder yourself. |
 
 To install ffmpeg:
@@ -22,13 +21,13 @@ To install ffmpeg:
 ## Try it without installing
 
 ```sh
-npx github:mrf0xvn/frameswarm scene.html
+npx frameswarm scene.html
 ```
 
 ## Install the command
 
 ```sh
-npm install --global github:mrf0xvn/frameswarm
+npm install --global frameswarm
 frameswarm doctor
 ```
 
@@ -39,7 +38,7 @@ To update, run the first command again. To remove it, run `npm uninstall --globa
 ## Install it in a project
 
 ```sh
-npm install github:mrf0xvn/frameswarm
+npm install frameswarm
 ```
 
 The [Node API](api.md) is an ES module. Use it in a `.mjs` file, or set `"type": "module"` in your `package.json`.
@@ -49,7 +48,7 @@ The [Node API](api.md) is an ES module. Use it in a `.mjs` file, or set `"type":
 ```dockerfile
 FROM node:22-bookworm
 RUN apt-get update && apt-get install -y chromium ffmpeg
-RUN npm install --global github:mrf0xvn/frameswarm
+RUN npm install --global frameswarm
 USER node
 WORKDIR /work
 ENTRYPOINT ["frameswarm"]

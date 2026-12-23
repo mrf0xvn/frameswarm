@@ -6,7 +6,7 @@
 import { check, doctor, render, stills } from 'frameswarm';
 ```
 
-Install it in your project with `npm install github:mrf0xvn/frameswarm`. The package is an ES module, so use it in a `.mjs` file or set `"type": "module"` in your `package.json`. TypeScript types are included.
+Install it in your project with `npm install frameswarm`. The package is an ES module, so use it in a `.mjs` file or set `"type": "module"` in your `package.json`. TypeScript types are included.
 
 All four functions return promises, and reject with an `Error` that says what went wrong. The [command line reference](cli.md) describes the options in more detail.
 

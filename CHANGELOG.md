@@ -2,7 +2,7 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org).
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-23)
 
 The first version.
 
@@ -17,3 +17,4 @@ The first version.
 - `frameswarm doctor` prints what the machine can do.
 - ffmpeg encodes on machines where the browser has no hardware encoder.
 - `render`, `stills`, `check` and `doctor` as functions for Node, with types.
+- A skill that teaches coding agents to write pages for frameswarm.

@@ -1,0 +1,12 @@
+{
+  "name": "frameswarm",
+  "description": "The frameswarm skill: canvas and WebGL pages to MP4.",
+  "owner": { "name": "mrf0xvn", "url": "https://github.com/mrf0xvn" },
+  "plugins": [
+    {
+      "name": "frameswarm",
+      "source": "./skills/frameswarm",
+      "description": "Write three.js, WebGL and 2D canvas pages that render correctly, and turn them into MP4 files."
+    }
+  ]
+}

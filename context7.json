@@ -1,0 +1,14 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "frameswarm",
+  "description": "Command line tool and Node API that renders canvas, WebGL and WebGPU pages (three.js, PixiJS, Babylon.js, p5.js) to MP4 files with several headless Chrome browsers.",
+  "folders": ["docs", "skills", "examples"],
+  "excludeFolders": ["examples/film", "docs/run", "docs/assets"],
+  "excludeFiles": ["README.vi.md", "CHANGELOG.md", "CODE_OF_CONDUCT.md"],
+  "rules": [
+    "The page defines window.seek(seconds, frame), which draws one frame on a canvas, and window.duration in seconds.",
+    "Several browsers draw different parts of the video, so frames come out of order: compute everything from the time, never from the frame before.",
+    "Only one canvas is recorded. Draw captions on the canvas, not as HTML.",
+    "Run frameswarm check before rendering, and look at the pictures from frameswarm stills."
+  ]
+}

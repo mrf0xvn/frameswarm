@@ -18,6 +18,11 @@ It has to define
   window.ready = promise      optional, for pages that load things
 or to animate itself, see --loop.
 
+Only one canvas is recorded, so draw captions on it, not as HTML. Several browsers draw different
+parts of the video, so a frame may depend on its time, but not on the frame before. seek may return
+a promise. In a script of type module, write window.seek = ... instead of function seek.
+A complete page: https://github.com/mrf0xvn/frameswarm/blob/main/examples/three.html
+
 Video
   -o, --out <file>          scene.mp4 for scene.html by default, in the current folder
       --fps <rate>          30 by default; 60, 29.97, 24000/1001 ...

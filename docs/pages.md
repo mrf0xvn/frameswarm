@@ -153,6 +153,8 @@ window.seek = (seconds) => {
 };
 ```
 
+If the instances of an `InstancedMesh`, the points of a `Points` object or the vertices of a mesh move, set `frustumCulled = false` on it. three.js measures such an object once, at the first frame, and leaves it out when that old place is no longer in the picture. It does the same in an ordinary browser.
+
 ### A caption over a three.js scene
 
 Put a 2D canvas into the document and leave the canvas of three.js out of it. Copy the scene first, then write on top:

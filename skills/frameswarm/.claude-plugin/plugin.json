@@ -1,0 +1,11 @@
+{
+  "name": "frameswarm",
+  "displayName": "frameswarm",
+  "version": "0.1.0",
+  "description": "Teaches Claude to write three.js, WebGL and 2D canvas pages that render correctly, and to turn them into MP4 files with the frameswarm command.",
+  "author": { "name": "mrf0xvn", "url": "https://github.com/mrf0xvn" },
+  "homepage": "https://github.com/mrf0xvn/frameswarm",
+  "repository": "https://github.com/mrf0xvn/frameswarm",
+  "license": "MIT",
+  "keywords": ["video", "mp4", "canvas", "webgl", "three.js", "render"]
+}

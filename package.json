@@ -1,7 +1,7 @@
 {
   "name": "frameswarm",
   "version": "0.1.0",
-  "description": "Turns canvas and WebGL pages into MP4 files, 20 to 30 times as fast as a screenshot loop.",
+  "description": "Render canvas, WebGL and WebGPU animations to MP4 video: three.js, PixiJS, Babylon.js, p5.js, GLSL shaders, Lottie on canvas. Command line tool and Node API.",
   "type": "module",
   "license": "AGPL-3.0-only",
   "keywords": [
@@ -9,16 +9,30 @@
     "webgl",
     "webgpu",
     "three.js",
+    "threejs",
     "pixijs",
+    "babylonjs",
     "p5.js",
-    "mp4",
+    "p5js",
+    "shader",
+    "glsl",
+    "lottie",
     "video",
+    "mp4",
     "render",
     "renderer",
+    "canvas-to-video",
+    "canvas-to-mp4",
+    "video-rendering",
+    "video-export",
+    "programmatic-video",
+    "creative-coding",
     "webcodecs",
     "nvenc",
     "headless-chrome",
-    "deterministic"
+    "deterministic",
+    "agent-skills",
+    "cli"
   ],
   "engines": {
     "node": ">=20.11"
@@ -35,6 +49,7 @@
   "files": [
     "bin",
     "src",
+    "skills",
     "README.md",
     "LICENSE",
     "NOTICE.md"

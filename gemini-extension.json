@@ -1,0 +1,5 @@
+{
+  "name": "frameswarm",
+  "version": "0.1.0",
+  "description": "Write three.js, WebGL and 2D canvas pages that render correctly, and turn them into MP4 files with the frameswarm command."
+}

@@ -13,6 +13,13 @@ As an additional permission under section 7 of the GNU Affero General Public Lic
 
 You can use and share your pages and your videos as you like.
 
+## Parts under the MIT licence
+
+These files are not under the AGPL but under the MIT licence, whose text is in [skills/frameswarm/LICENSE](skills/frameswarm/LICENSE), so that you can copy them into your own work:
+
+- the folder `skills/frameswarm`
+- `examples/lottie.json` and the pages `examples/*.html`, but not the folder `examples/film`
+
 ## Commercial licences
 
 If these terms do not fit your product, write to foxvn.work@gmail.com.

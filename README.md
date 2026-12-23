@@ -79,7 +79,7 @@ https://github.com/user-attachments/assets/37a05c2a-4675-4c33-b22f-a54d489e18a9
 
 ## Quick start
 
-You need Node 20.11 or newer, git, and Chrome or Edge. On Linux you also need ffmpeg.
+You need Node 20.11 or newer, and Chrome or Edge. On Linux you also need ffmpeg.
 
 Save this as `scene.html`:
 
@@ -105,7 +105,7 @@ Save this as `scene.html`:
 Then render it:
 
 ```sh
-npx github:mrf0xvn/frameswarm scene.html -o video.mp4
+npx frameswarm scene.html -o video.mp4
 ```
 
 ```text
@@ -149,7 +149,7 @@ Anything that draws on a canvas: 2D, WebGL or WebGPU, with or without a library,
 Install the command:
 
 ```sh
-npm install --global github:mrf0xvn/frameswarm
+npm install --global frameswarm
 ```
 
 Then, for example:
@@ -166,7 +166,7 @@ frameswarm doctor                                      # what this machine can d
 
 The [command line reference](docs/cli.md) lists every option.
 
-To call it from Node, install it in your project with `npm install github:mrf0xvn/frameswarm`:
+To call it from Node, install it in your project with `npm install frameswarm`:
 
 ```js
 import { render } from 'frameswarm';
@@ -176,9 +176,19 @@ const { frames, elapsed } = await render({ page: 'scene.html', out: 'video.mp4',
 
 `stills`, `check` and `doctor` are functions too. TypeScript types are included. See the [API reference](docs/api.md).
 
+### With an AI agent
+
+If Claude Code, Codex, Cursor, Gemini CLI or another coding agent writes your scenes, give it the [frameswarm skill](skills/frameswarm/SKILL.md):
+
+```sh
+npx skills add mrf0xvn/frameswarm
+```
+
+The agent then knows how to write a page that renders correctly, and it checks the page and looks at it before it renders. Ask, for example: "Make a 10 second vertical video of a rocket taking off with three.js, and render it with frameswarm."
+
 ## Where it runs
 
-This is version 0.1. I have made the two films on this page with it, but it has been tested on few machines, and options may still change.
+This is version 0.1. I have made the two films on this page with it, but it has been tested on few machines, and options may still change. I build frameswarm with Claude, an AI coding agent. It writes most of the code; I decide what it should do and test it on my own films.
 
 | System | Encoder | Tested with |
 | --- | --- | --- |
@@ -223,5 +233,7 @@ Bug reports, hardware reports and pull requests are welcome, in English or Vietn
 [AGPL-3.0](LICENSE). You can use frameswarm for anything, including paid work, and change it for yourself. If you give it to others, changed or not, alone or as part of a larger program, you have to offer them the source code under the same licence. The same applies if you change it and let people use it over a network.
 
 **Your pages and your videos are yours.** An [additional permission](NOTICE.md) says so: rendering a page with frameswarm does not put the page under the AGPL. The files that frameswarm writes are not under it either.
+
+The [skill](skills/frameswarm) and the [example pages](examples/README.md) are under the [MIT licence](skills/frameswarm/LICENSE), so that you can start from them. The film is not one of those pages.
 
 If the AGPL does not fit your product, write to foxvn.work@gmail.com for a commercial licence.
