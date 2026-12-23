@@ -28,7 +28,7 @@ frameswarm scene.html -o video.mp4 --audio music.wav --fps 60
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `-o`, `--out <file>` | name of the page with `.mp4`, in the current folder | The video, always an MP4. It appears under this name only when it is complete, and then replaces an older file. A file that the page itself uses is never replaced. |
+| `-o`, `--out <file>` | `scene.mp4` for `scene.html`, in the current folder | The video, always an MP4. It appears under this name only when it is complete, and then replaces an older file. A file that a local page uses is never replaced. For an `index.html`, the default is the name of its folder. |
 | `--fps <rate>` | `30` | `60`, `24000/1001` and so on. `29.97` is read as 30000/1001 and `23.976` as 24000/1001. |
 | `--duration <seconds>` | `window.duration`, or what is left of it after `--from` | Length of the video. |
 | `--from <seconds>` | `0` | Where to start. With `--duration`, only that section is rendered. |
@@ -36,9 +36,9 @@ frameswarm scene.html -o video.mp4 --audio music.wav --fps 60
 | `--qp <0-51>` | `20` | Quality. Lower values look better and make larger files. It is a constant quantizer, or the nearest setting that an ffmpeg encoder has, for example CRF for x264. |
 | `--codec <name>` | `h264` | `h264` or `hevc`. HEVC files are smaller, but fewer players can show them. |
 | `--gop <frames>` | two seconds | Keyframe interval. |
-| `--audio <file>` | | Adds a soundtrack: any format Chrome can decode, such as WAV, MP3, AAC, Ogg or FLAC. Surround sound becomes stereo. The video keeps its length: longer sound is cut, shorter sound is followed by silence. With `--from`, the sound starts there too. |
+| `--audio <file>` | | Adds a soundtrack: WAV, MP3, AAC, Ogg, FLAC and whatever else Chrome can decode, or ffmpeg if it is installed. Surround sound becomes stereo. The video keeps its length: longer sound is cut, shorter sound is followed by silence. With `--from`, the sound starts there too. |
 | `--audio-bitrate <k>` | `192` | AAC, in kbit/s, from 32 to 512. |
-| `--verify <frames>` | one per browser | How many frames of the finished file to compare with the page. `0` turns it off, which is the default for `--loop --workers 1`. |
+| `--verify <frames>` | one per browser | How many frames of the finished file to [compare with the page](how-it-works.md#checking-the-result). `0` turns it off, which is the default for `--loop --workers 1`. |
 
 If you press Ctrl+C, frameswarm removes the unfinished file.
 
@@ -92,13 +92,17 @@ Draws a sample of frames in two browsers, in order in one and out of order in th
 | `--chrome <file>` | found | Browser executable: Chrome, Edge or Chromium. |
 | `--angle <backend>` | `d3d11` on Windows, `metal` on macOS, `gl-egl` on Linux | The graphics API that Chrome uses for WebGL. `swiftshader` works without a graphics card. |
 | `--chrome-arg=<switch>` | | One more switch for the browser. Can be repeated. |
-| `--timeout <seconds>` | `120` | How long to wait for a page to get ready, or to answer during a render. In the second case a new browser tries again, up to four times. |
+| `--timeout <seconds>` | `120` | How long to wait for a server to answer, for a page to get ready, or for a frame to be drawn. If a frame takes longer, a new browser tries again, up to four times. |
 
 ### How many browsers
 
 frameswarm divides the number of frames by 600, rounds up and adds one. The result is limited to six, and to a quarter of the processor's threads, but it is never less than two. So with 24 threads or more, a video of 300 frames gets two browsers, one of 1,800 frames gets four, and from 2,401 frames on it is six.
 
 frameswarm has to know the length before the first browser starts. It takes it from `--duration`, or from a line such as `window.duration = 12;` in the HTML file. If it finds neither, it assumes a long video.
+
+Some graphics cards, or their older drivers, encode only a few videos at a time. If there is no place for a browser, frameswarm goes on with the others and says so.
+
+`stills` starts one browser for every four pictures, up to the same limit. `check` always uses two.
 
 ## Output
 

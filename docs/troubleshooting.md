@@ -14,7 +14,7 @@ Start with `frameswarm doctor`. It prints the browser, the graphics card and the
 
 ### The page was not ready after 120 s
 
-frameswarm waits for the page and says what is missing. After five seconds it prints a note, "Still waiting for the page". Look for an error next to it first: a script that could not be loaded, or threw an exception, is reported there. If a script has failed and there is no seek function, frameswarm gives up then, with the message "The page is not ready, and one of its scripts has failed".
+frameswarm waits for the page and says what is missing. After five seconds it prints a note, "Still waiting for the page". Look for an error next to it first: a script that could not be loaded, or threw an exception, is reported there. Then you can stop with Ctrl+C. While you write a page, `--timeout 10` saves you the wait.
 
 | What is missing | What to do |
 | --- | --- |
@@ -22,6 +22,10 @@ frameswarm waits for the page and says what is missing. After five seconds it pr
 | window.ready is still pending | Something the page waits for never finished. Often that is a file that could not be loaded. The page may load files from [the folder that is served](pages.md#loading-fonts-pictures-and-models). Choose another one with `--root`. |
 | window.ready is still false | `window.ready` has a value, but it never became true. |
 | it does not call requestAnimationFrame() | `--loop` needs a page that keeps calling `requestAnimationFrame`. If the animation only starts with a click, start it in a script. |
+
+### Could not open http://..., No sign of life from http://...
+
+The server is not running at that address, or it does not answer.
 
 ### How long is the video?
 
@@ -49,7 +53,7 @@ The page has loaded a file with the name of your video, for example a clip `scen
 
 ### Audio: the browser cannot decode this file
 
-Convert the sound to WAV or MP3 first, for example with `ffmpeg -i sound.xyz sound.wav`.
+Chrome does not know the format, or the file is too long: one hour works, two hours do not. If ffmpeg is installed, frameswarm uses it for such files. If ffmpeg cannot read the file either, it is probably damaged.
 
 ## The video looks wrong
 
@@ -71,6 +75,8 @@ Common causes:
 
 If every frame has to build on the one before, as in a simulation, let one browser draw them all in order: `--workers 1 --verify 0`.
 
+If `check` finds no difference, the encoder may be at fault. Try `--encoder ffmpeg`, and please [report it](https://github.com/mrf0xvn/frameswarm/issues/new/choose) with the output of `frameswarm doctor`.
+
 ### The video is black or empty
 
 Save one frame with `frameswarm stills scene.html --at 1`.
@@ -87,15 +93,15 @@ The font was not loaded yet. Declare it with `@font-face` or in a stylesheet, an
 
 Another program, such as a player, has the old video open. Close it, and rename the new file, whose name is in the message.
 
-### The colours of these frames are wrong
-
-Please report this with the output of `frameswarm doctor`. Until it is fixed, `--encoder ffmpeg` avoids the problem.
-
 ## Chrome does not start
 
-### Chrome not found, No browser at ..., No browser called ...
+### Chrome not found, No browser at ..., Could not start ...
 
 Install Google Chrome, or set `CHROME` to a Chrome, Edge or Chromium executable.
+
+### Chrome exited with code ... while starting
+
+The lines after it come from Chrome and say why. On Linux, a library is often missing. Install Chrome or Chromium with the package manager, which adds the libraries it needs.
 
 ### Chrome cannot start its sandbox
 
@@ -109,13 +115,17 @@ Chrome found no graphics card that it can use. Add `--angle swiftshader` to draw
 
 Five browsers have crashed in one render. The reason is in brackets. If memory or video memory is short, use fewer browsers: `--workers 2`. `No sign of life` means that a call of `seek` did not finish. `Encoding error` can mean that the picture has too much detail for a `--qp` of 10 or less. Use a higher one, or `--encoder ffmpeg`.
 
-A single line such as `WebGL context lost. Starting another browser.` or `The browser profile is still in use. Starting another browser.` is harmless. The missing frames are drawn by the new browser.
+A single line such as `WebGL context lost. Starting another browser.` is harmless. The new browser draws the missing frames.
 
 ### All 64 browser profiles in ... are in use
 
 If no render is running, delete the [folder with the browser profiles](cli.md#environment).
 
 ## The encoder
+
+### Only 3 of 6 browsers could encode
+
+The video is complete. But many graphics cards encode only a few videos at a time, older NVIDIA drivers only three, and programs such as OBS need a place too. Update the driver, close the other program, or pass the smaller number as `--workers`.
 
 ### Nothing here can encode the video
 

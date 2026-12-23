@@ -32,7 +32,7 @@
   <sub>Một lần render thật, phát lại đúng tốc độ: phim dài 2 phút 15 giây, 1080x1920. Script chụp màn hình tôi dùng trước đây mất hơn bốn phút. Mỗi ô là hai frame, mỗi màu là một trình duyệt.</sub>
 </p>
 
-frameswarm dành cho người làm video bằng code: cảnh three.js, shader, animation trên canvas 2D. Bạn viết một trang web vẽ lên canvas, frameswarm biến nó thành file MP4. Nó dùng Chrome có sẵn trên máy, mở trang đó trong nhiều trình duyệt chạy ngầm cùng lúc. Mỗi trình duyệt vẽ một đoạn video và mã hoá luôn trên card đồ hoạ.
+frameswarm dành cho người làm video bằng code: cảnh three.js, shader, animation trên canvas 2D. Bạn viết một trang web vẽ lên canvas, frameswarm biến nó thành file MP4. Nó mở trang đó trong nhiều trình duyệt Chrome chạy ngầm cùng lúc. Mỗi trình duyệt vẽ một đoạn video và mã hoá luôn trên card đồ hoạ.
 
 Chỉ nội dung trên canvas được ghi lại. Với trang làm bằng HTML và CSS, hãy dùng [công cụ khác](#công-cụ-khác).
 
@@ -89,7 +89,7 @@ npx github:mrf0xvn/frameswarm scene.html -o video.mp4
 ```
 
 ```text
-video.mp4
+C:\films\video.mp4
 150 frames, 1920x1080 at 30 fps, 0.8 MB, 1.2 Mbit/s
 2.2 s with 2 browsers (1.1 s to start), 67 fps, 2.24x real time, h264 in the browser, direct
 2 frames compared with the page: 56.3 dB on average, lowest 55.3 dB (frame 120), colours within 0.51 of 255

@@ -17,7 +17,7 @@ git clone https://github.com/mrf0xvn/frameswarm.git
 cd frameswarm
 npm ci
 npm run check   # formatting and types
-npm test        # starts real browsers, takes one to two minutes
+npm test        # starts real browsers, takes two to three minutes
 ```
 
 On a machine without a graphics card, set `ANGLE=swiftshader` for the tests.
@@ -29,7 +29,7 @@ On a machine without a graphics card, set `ANGLE=swiftshader` for the tests.
 - The code is plain JavaScript with types in JSDoc comments. `src/index.d.ts` describes the public functions, and the code takes its types from there. There is no build step, and there are no runtime dependencies. Please keep it that way. `npm run format` formats the code.
 - [How it works](docs/how-it-works.md) explains the design and lists the source files. `src/render.js` is the place to start reading.
 - Every frame of the test page carries its own number, and the tests read these numbers back out of the finished video. If you change how frames are scheduled, encoded or written, add a test case.
-- If a change affects speed, put the numbers in the pull request: the machine, the page, the time before and after, from more than one run. [Benchmarks](docs/benchmarks.md) describes how the published numbers were measured. They are in `bench/results.json`, and `node docs/draw.js` draws the chart from them.
+- If a change affects speed, put the numbers in the pull request: the machine, the page, the time before and after, from more than one run. [Benchmarks](docs/benchmarks.md) describes how the published numbers were measured. The numbers of the chart are in `bench/results.json`, and `node docs/draw.js` draws it from them.
 - If you change an option, change `--help`, `src/index.d.ts`, [docs/cli.md](docs/cli.md) and [docs/api.md](docs/api.md) with it.
 
 ## Licence of contributions

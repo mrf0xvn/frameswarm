@@ -36,16 +36,16 @@ console.log(`${result.frames} frames in ${result.elapsed.toFixed(1)} s`);
 | `codec` | `'h264' \| 'hevc'` | `'h264'` | HEVC files are smaller, but fewer players can show them. |
 | `qp` | `number` | `20` | Quality from 0 to 51. Lower values look better and make larger files. |
 | `gop` | `number` | two seconds | Keyframe interval in frames. |
-| `audio` | `string` | | Sound file to add. With `from`, it starts there too. |
+| `audio` | `string` | | Sound file to add, in any format that Chrome or an installed ffmpeg can read. With `from`, it starts there too. |
 | `audioBitrate` | `number` | `192000` | Bits per second. |
-| `seek` | `string` | `'window.seek'` | Expression for the function that draws a frame. |
+| `seek` | `string` | `window.seek` or `window.frame` | Expression for the function that draws a frame. |
 | `loop` | `boolean` | `false` | For a page without such a function: runs its own animation loop. |
 | `canvas` | `string` | found | CSS selector. |
 | `root` | `string` | current folder | Folder to serve. If the page is not in the current folder, the folder of the page. |
 | `workers` | `number` | [2 to 6](cli.md#how-many-browsers) | Number of browsers that work at the same time. |
 | `encoder` | `string` | `'auto'` | `'browser'`, `'ffmpeg'`, or the [name of an ffmpeg encoder](cli.md#options-for-the-machine). |
 | `verify` | `number` | `workers` | Frames of the finished file to compare with the page. 0 by default for a loop in a single browser. |
-| `timeout` | `number` | `120` | Seconds to wait for a page that does not answer. |
+| `timeout` | `number` | `120` | Seconds to wait for a server or a page that does not answer. |
 | `chrome` | `string` | found | Browser executable: Chrome, Edge or Chromium. |
 | `angle` | `string` | by platform | The graphics API that Chrome uses for WebGL, for example `'swiftshader'`. |
 | `chromeArgs` | `string[]` | `[]` | More switches for the browser. |
@@ -59,7 +59,7 @@ The result:
 | --- | --- |
 | `out` | Absolute path of the file. |
 | `width`, `height`, `frames`, `fps`, `duration`, `bytes` | Properties of the video. |
-| `encoder`, `workers` | The encoder and the number of browsers. |
+| `encoder`, `workers` | The encoder, and the number of browsers that took part. |
 | `elapsed` | Seconds from the call to the finished file. |
 | `startup` | Seconds of that until the first page could draw. |
 | `verified` | The frames that were compared with the page. |
@@ -70,9 +70,9 @@ Each entry of `verified` has these fields:
 | --- | --- |
 | `frame` | Number of the frame in the file. |
 | `psnr` | Peak signal-to-noise ratio of the brightness, in dB. Higher is better. Above 40, the difference is hard to see. |
-| `worst` | `{ psnr, x, y }` of the worst square of 32x32 pixels, and where it is. |
+| `worst` | `{ psnr, x, y }` of the square of 32x32 pixels that stands out most, and where it is. |
 | `shift` | How far the average brightness or colour is off, of 255. |
-| `same` | `false` if the frame in the file does not match the page. |
+| `same` | `false` if the frame in the file [does not match the page](how-it-works.md#checking-the-result). |
 
 If a frame does not match, `render` still resolves, because the file is complete. The command line treats this as an error. Check it in your program too:
 
@@ -95,7 +95,7 @@ const files = await stills({ page: 'scene.html', times: [0.5, 3, 12.25], out: 's
 | `format` | `'png' \| 'jpg' \| 'webp'` | `'png'` | JPEG and WebP have quality 92. |
 | `fps` | `number \| string` | `30` | Decides which frame number `seek` gets as its second argument. |
 
-It also takes `page`, `size`, `seek`, `loop`, `canvas`, `root`, `workers`, `timeout`, `chrome`, `angle`, `chromeArgs` and `onlog`, as `render` does.
+It also takes `page`, `size`, `seek`, `loop`, `canvas`, `root`, `timeout`, `chrome`, `angle`, `chromeArgs` and `onlog`, as `render` does, and `workers`. By default, there is one browser for every four pictures.
 
 ## check(options)
 
@@ -110,7 +110,7 @@ for (const { frame, seconds, difference, box } of different) console.log(frame, 
 | --- | --- | --- | --- |
 | `frames` | `number` | `100` | Size of the sample. |
 
-It also takes `page`, `fps`, `duration`, `size`, `seek`, `loop`, `canvas`, `root`, `timeout`, `chrome`, `angle`, `chromeArgs` and `onlog`.
+It also takes `page`, `fps`, `duration`, `size`, `seek`, `loop`, `canvas`, `root`, `timeout`, `chrome`, `angle`, `chromeArgs` and `onlog`. There are always two browsers.
 
 Each entry of `different` has these fields:
 

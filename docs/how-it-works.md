@@ -24,7 +24,7 @@ A screenshot loop spends most of its time moving pixels: it draws a frame, reads
 
 ## Several browsers
 
-One page cannot keep a graphics card fully busy, because its JavaScript and its draw calls share one thread. Several tabs do not help much either: they all draw through the one GPU process of their browser. So frameswarm starts several browsers, and two of them are nearly twice as fast as one.
+One page cannot keep a graphics card fully busy, because its JavaScript and its draw calls share one thread. Several tabs do not help much either: they all draw through the one GPU process of their browser. So frameswarm starts several browsers. If drawing is the slow part, two of them are nearly twice as fast as one.
 
 Each browser draws one long part of consecutive frames, up to a minute of video, instead of every sixth frame. Neighbouring frames use the same textures and shaders, which a browser has to load and compile the first time it uses them. A browser that finishes early takes the second half of the longest part that is left.
 
@@ -42,7 +42,7 @@ The encoder runs at a constant quantizer (`--qp`). Quality is then the same in e
 
 On Windows, Chrome copies a canvas twice on its way into the encoder and waits for the graphics card in between. The feature `MediaFoundationD3DVideoProcessing`, which is off by default, hands the texture over directly. On my machine this gives 40% more frames per second.
 
-The graphics driver then converts the colours, and drivers do not agree on how. So frameswarm tests it the first time it runs on a machine: it encodes a chart of 128 colours, decodes it and measures the result. If the driver uses the wrong range of values, a shader corrects the colours before they go in. If that does not help either, frameswarm uses Chrome's normal path. The answer is stored until the browser, the graphics card or the driver changes.
+The graphics driver then converts the colours, and drivers do not agree on how. So frameswarm tests it the first time it runs on a machine: it encodes a chart of 128 colours, decodes it and measures the result. If the driver uses the wrong range of values, a shader corrects the colours before they go in. If that does not help either, frameswarm uses Chrome's normal path. The answer is stored until the browser, the graphics card or the driver changes. An encoder that was not available gets another chance after an hour.
 
 ## Joining the parts
 
@@ -56,7 +56,7 @@ Chrome decodes the sound file and encodes it as AAC, in one more browser, while 
 
 An AAC encoder adds a little silence at the start, and the amount depends on the platform. So frameswarm first encodes a click, measures how far it has moved, and tells the player to skip exactly that much. The tests check that clicks are at the right place to within one sample.
 
-If the browser has no AAC encoder, or if ffmpeg encodes the video, ffmpeg adds the sound at the end.
+If the browser has no AAC encoder or cannot read the file, or if ffmpeg encodes the video, ffmpeg adds the sound at the end.
 
 ## The clock of the page
 
@@ -68,15 +68,17 @@ Before its first real frame, each browser draws one that is thrown away. If a pa
 
 ## Checking the result
 
-When a browser has nothing left to draw, it takes a frame of the finished video, draws the same frame again, and compares the two in squares of 32x32 pixels. An object that is missing or in the wrong place stands out there even if it is small. The allowed difference depends on `--qp`. By default, one frame per browser is compared, spread over the video.
+When a browser has nothing left to draw, it takes a frame of the finished video, draws the same frame again, and compares the two in squares of 32x32 pixels. An object that is missing or in the wrong place stands out there even if it is small. How much a square may differ depends on `--qp` and on the contrast in it, because encoders make their mistakes at edges. At the default quality, a plain square counts as wrong when its brightness is off by more than 10 of 255. By default, one frame per browser is compared, spread over the video.
 
 `frameswarm check` looks for pages that break the rules, before you render. It draws a sample of frames in two browsers. In one, each frame comes right after the frame before it, as in a video. In the other they come out of order. If one frame moves something and the others do not put it back, the two differ.
 
 ## When a browser dies
 
-If a browser exits, loses its WebGL context or its WebGPU device, or stops answering, its unfinished frames go back into the queue and a new browser starts. What was complete up to the last keyframe is kept. With ffmpeg, the whole part is drawn again. After five crashes in one render, frameswarm gives up.
+If a browser exits, loses its WebGL context or its WebGPU device, or stops answering, its unfinished frames go back into the queue and a new browser starts. What was complete up to the last keyframe is kept. With ffmpeg, the whole part is drawn again. With `--workers 1`, the new browser first draws everything up to there without recording it, because every frame may build on the one before. After five crashes in one render, frameswarm gives up.
 
 An error in your page is not a crash. It would happen again in every browser, so the render ends with the message of the page.
+
+Some graphics cards encode only a few videos at a time. If a browser finds no place, it does not count as dead: the others do its work.
 
 ## Without a hardware encoder
 

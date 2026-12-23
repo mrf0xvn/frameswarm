@@ -89,7 +89,7 @@ npx github:mrf0xvn/frameswarm scene.html -o video.mp4
 ```
 
 ```text
-video.mp4
+C:\films\video.mp4
 150 frames, 1920x1080 at 30 fps, 0.8 MB, 1.2 Mbit/s
 2.2 s with 2 browsers (1.1 s to start), 67 fps, 2.24x real time, h264 in the browser, direct
 2 frames compared with the page: 56.3 dB on average, lowest 55.3 dB (frame 120), colours within 0.51 of 255

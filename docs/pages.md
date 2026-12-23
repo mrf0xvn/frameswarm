@@ -80,7 +80,7 @@ The page does not see the clock of the machine. While a frame is drawn, all of t
 - the time that `requestAnimationFrame` hands to its callback
 - `document.timeline.currentTime`
 
-While the page loads, they stand at the start of the video. The date starts with the moment you gave the command, and is the same in every browser. So a page that reads `THREE.Clock` or `performance.now()` instead of the arguments of `seek` is still drawn correctly, with any number of browsers.
+While the page loads, they stand at the start of the video. The date starts with the moment you gave the command, and is the same in every browser. So a page that reads `performance.now()` or uses `THREE.Timer`, instead of the arguments of `seek`, is still drawn correctly, with any number of browsers.
 
 `Math.random()` is seeded. Every browser gets the same numbers while the page loads, and each frame has its own sequence. You can use it to place stars while the page loads, and for film grain that changes in every frame.
 
@@ -99,16 +99,16 @@ If your page has no `seek` function and animates itself, you can often render it
 frameswarm demo.html --loop --duration 10
 ```
 
-frameswarm then runs one turn of the page's `requestAnimationFrame` loop for every frame. This includes `renderer.setAnimationLoop` in three.js. The clock is one frame ahead in this mode: as in a browser, the first animation frame comes a little after the page has loaded.
+frameswarm then runs one turn of the page's `requestAnimationFrame` loop for every frame. This includes `renderer.setAnimationLoop` in three.js. The clock is one frame ahead in this mode: as in a browser, the first animation frame comes a little after the page has loaded. Its first turn is not in the video.
 
 Whether several browsers can share the work depends on the loop:
 
 | The loop | Add |
 | --- | --- |
-| uses the time: `mesh.rotation.y = clock.getElapsedTime()` | nothing |
+| uses the time: `mesh.rotation.y = performance.now() / 1000` | nothing |
 | counts frames or simulates: `mesh.rotation.y += 0.01`, physics | `--workers 1` |
 
-With `--workers 1`, one browser draws everything in order, so every frame can build on the one before. If you are not sure, run `frameswarm check demo.html --loop --duration 10`.
+With `--workers 1`, one browser draws everything in order, so every frame can build on the one before. If that browser crashes, another one starts again from the first frame. If you are not sure which kind of loop you have, run `frameswarm check demo.html --loop --duration 10`.
 
 ## Loading fonts, pictures and models
 
@@ -126,6 +126,8 @@ window.ready = Promise.all([
 A script of type `module` may also use `await` at the top level and define `window.seek` last. frameswarm waits until the function exists.
 
 Local files are served over HTTP from the current folder, or from the folder of the page if that is somewhere else, so `fetch('data.json')` works. If the page needs files from further up, pass `--root`.
+
+You can also pass the address of a development server: `frameswarm http://localhost:5173`. Such a page starts with empty cookies and an empty `localStorage` every time.
 
 ## Size
 

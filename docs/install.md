@@ -9,7 +9,7 @@
 | Node 20.11 or newer | always |
 | Chrome, Edge or Chromium | always. Tested with Chrome 159 and Chromium 156. |
 | git | to install from GitHub |
-| ffmpeg | on Linux. Elsewhere only if the browser has no hardware encoder, or if you choose an ffmpeg encoder yourself. |
+| ffmpeg | on Linux. Elsewhere only if the browser has no hardware encoder or cannot read your sound file, or if you choose an ffmpeg encoder yourself. |
 
 To install ffmpeg:
 
